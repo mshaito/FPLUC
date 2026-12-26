@@ -1,10 +1,20 @@
-"""Secure data retrieval and floodplain export.
+"""How FPLUC obtains its data.
 
-Uses the tested authenticated computePixels/WKT approach from the December 26
-application. No visitor enters Google credentials and no credential is committed.
+This is the connection between the app and the data providers (Earth Engine,
+MRLC, USGS and Copernicus). A request asks a provider for data. The response is
+validated before being used. A provider error or missing file is reported
+rather than made into artificial land cover. Cloud credentials must remain in
+private Streamlit secrets and never appear in source code or public results.
+
+Earth Engine computePixels requests real category cells on a known grid;
+they are different from colored map tiles, which are for display only.
+The official GFPLAIN band stores valid floodplain as zero and masks other
+locations. The validity mask is preserved before converting to binary cells.
 """
 from __future__ import annotations
 
+# Standard Python libraries for credentials, secure diagnostics, network
+# download limits, timing and temporary file handling.
 import json
 import logging
 import os
@@ -15,6 +25,8 @@ import shutil
 import zipfile
 from pathlib import Path
 
+# Provider clients obtain real data. Rasterio, NumPy and Xarray inspect
+# and convert categorical geographic arrays.
 import cdsapi
 import ee
 import gdown
@@ -29,7 +41,7 @@ from rasterio.features import geometry_mask
 from rasterio.warp import Resampling, reproject, transform_bounds
 from shapely.geometry import mapping
 
-from config import GFP_COLLECTION, USGS_LOOKUP, NLCD_BASE, CDS_URL, GRID_CRS, GRID_SCALE, RECLASS, MAX_ANALYSIS_CELLS
+from config import GFP_ASSET, GFP_LATITUDE_RANGE, USGS_LOOKUP, NLCD_BASE, CDS_URL, GRID_CRS, GRID_SCALE, RECLASS, MAX_ANALYSIS_CELLS
 from analysis import build_grid, write_raster, inside_mask
 
 
@@ -44,6 +56,8 @@ def setting(name, default=""):
     return os.environ.get(name, default)
 
 
+# Earth Engine uses one configured connection shared by the server process.
+# A lock prevents two simultaneous jobs from changing it at the same time.
 _EE_LOCK = threading.RLock()
 
 def ee_lock():
@@ -82,6 +96,8 @@ class EarthEngineConnectionError(RuntimeError):
 
 
 def service_account_info():
+    # Read the full owner-provided service-account JSON privately. Check
+    # required fields before attempting to connect.
     service_json = setting("EE_SERVICE_ACCOUNT_JSON")
     if not service_json:
         return None
@@ -96,6 +112,8 @@ def service_account_info():
 
 def configured_ee_project():
     """Read only owner-controlled configuration, never visitor input."""
+    # Prefer the explicitly configured Google project; otherwise obtain its
+    # ID from the authorized service-account document.
     project = str(setting("EE_PROJECT", "")).strip()
     if project:
         return project
@@ -156,6 +174,8 @@ def classify_ee_error(exc, stage):
 
 def initialize_ee(project):
     """Connect silently with owner credentials; never prompt a visitor to sign in."""
+    # Keep track of the current authentication stage so any error can be
+    # translated into a helpful non-secret diagnostic reference.
     stage = "project"
     try:
         if not project.strip():
@@ -179,12 +199,24 @@ def initialize_ee(project):
         raise EarthEngineConnectionError(code) from None
 
 
+def official_floodplain_image():
+    """Create the documented binary expression without filling missing data first.
+
+    The official GFPLAIN band uses zero for mapped floodplain pixels.
+    A masked source cell is not a zero-valued floodplain. Preserve the
+    original validity mask and turn only valid zeros into value 1. The
+    optional tile display keeps the background masked.
+    """
+    original = ee.Image(GFP_ASSET).select("flood")
+    return original.eq(0).updateMask(original.mask()).rename("Floodplain").toUint8()
+
+
 def floodplain_preview(project):
     """Optional global layer; map-tile permission is distinct from computePixels."""
     with ee_lock():
         initialize_ee(project)
         try:
-            fp = ee.ImageCollection(GFP_COLLECTION).mosaic().select([0]).remap([0], [1])
+            fp = official_floodplain_image().selfMask()
             return fp.getMapId({"min": 1, "max": 1, "palette": ["002B4D"]})["tile_fetcher"].url_format
         except Exception as exc:
             log_floodplain_provider_error("global map-tile preview", exc)
@@ -195,6 +227,7 @@ def floodplain_preview(project):
 
 
 # Public server limits prevent unbounded downloads/extraction.
+# These are resource safeguards for a shared server, not scientific thresholds.
 MAX_ARCHIVE_BYTES = 1_500 * 1024 * 1024
 MAX_EXPANDED_BYTES = 3 * 1024 * 1024 * 1024
 DISK_RESERVE = 350 * 1024 * 1024
@@ -217,6 +250,7 @@ def source_diagnostic(label, exc):
 
 
 def _check_disk(destination, additional=0):
+    # Leave enough temporary disk capacity for system and concurrent work.
     if shutil.disk_usage(Path(destination).parent).free < additional + DISK_RESERVE:
         raise SourceRetrievalError("Insufficient temporary server storage. Choose clipped data or local pre-clipped GeoTIFFs.")
 
@@ -226,6 +260,8 @@ def download_file(url, destination, *, params=None, limit=MAX_ARCHIVE_BYTES,
     """Stream to disk with byte limits, a deadline, and optional progress."""
     if not url.lower().startswith(("https://", "http://")):
         raise SourceRetrievalError("The source lookup does not provide an HTTP(S) raster URL.")
+    # Write the response a small chunk at a time rather than holding the
+    # entire national dataset in memory. Track size and elapsed time.
     destination = Path(destination)
     started = time.monotonic()
     last_notice = started
@@ -233,16 +269,21 @@ def download_file(url, destination, *, params=None, limit=MAX_ARCHIVE_BYTES,
     try:
         with requests.get(url, params=params, stream=True, timeout=(25, 90)) as response:
             response.raise_for_status()
+            # Content-Length estimates download size if the provider supplies it.
             declared = response.headers.get("Content-Length", "")
             total = int(declared) if declared.isdigit() else None
             if total and total > limit:
                 raise SourceRetrievalError("The requested data exceed the cloud download limit. Use a smaller clipped or local input.")
+            # A service may return an XML or HTML error page instead of a
+            # raster. Do not treat such a response as valid geographic data.
             if expected_tiff:
                 kind = response.headers.get("Content-Type", "").lower()
                 if "xml" in kind or "html" in kind or "json" in kind:
                     raise SourceRetrievalError("The coverage service did not return a GeoTIFF. Try a smaller area, available year, or the archive method.")
             _check_disk(destination, total or 0)
             with destination.open("wb") as output:
+                # Each chunk is a small portion of the response body. Limit
+                # total size and duration, and update the UI periodically.
                 for chunk in response.iter_content(chunk_size=1024 * 1024):
                     if not chunk:
                         continue
@@ -261,6 +302,7 @@ def download_file(url, destination, *, params=None, limit=MAX_ARCHIVE_BYTES,
         if received == 0:
             raise SourceRetrievalError("The provider returned an empty file.")
         return destination
+    # Remove incomplete data if downloading fails or is cancelled.
     except BaseException:
         destination.unlink(missing_ok=True)
         raise
@@ -268,6 +310,8 @@ def download_file(url, destination, *, params=None, limit=MAX_ARCHIVE_BYTES,
 
 def extract_member(archive, target, suffix, preferred_name=None):
     """Extract exactly one matching member, with no path traversal or huge expansions."""
+    # A ZIP may contain many files. Select the one expected scientific
+    # raster/table and extract it to a fixed local destination.
     with zipfile.ZipFile(archive) as z:
         members = [m for m in z.infolist() if not m.is_dir() and m.filename.lower().endswith(suffix.lower())]
         if preferred_name:
@@ -284,8 +328,10 @@ def extract_member(archive, target, suffix, preferred_name=None):
     return Path(target)
 
 
+# These specific error references help the app owner identify a failure
+# without exposing a signed URL or authentication details to visitors.
 FP_HINTS = {
-    "FP-201": "The GFPLAIN250 collection is inaccessible or missing, or the service account cannot compute pixels.",
+    "FP-201": "The official GFPLAIN250 image is inaccessible or missing, or the service account cannot compute pixels.",
     "FP-202": "Earth Engine rejected the request size or computation limits. Try a smaller boundary.",
     "FP-203": "Earth Engine quota or rate limit reached. Check project quotas.",
     "FP-204": "Earth Engine could not compute GFPLAIN250 pixels. Check asset access or service health.",
@@ -312,6 +358,8 @@ class FloodplainProjectionError(RuntimeError):
 
 
 def is_projection_error(exc):
+    # A CRS is a coordinate reference system. Some providers reject a CRS
+    # identifier even though they can return data in another projection.
     msg = str(exc).lower()
     return (
         any(token in msg for token in ("could not parse", "cannot parse", "unable to parse", "failed to parse", "invalid", "not supported", "unsupported", "unrecognized", "not recognized", "unknown"))
@@ -321,6 +369,8 @@ def is_projection_error(exc):
 
 def sanitized_provider_detail(exc):
     """Owner-only diagnostics; strip credential-like data and URL material."""
+    # Redact keys, tokens, account identifiers, and URLs before writing
+    # a technical provider error to the server log.
     value = str(exc)
     try:
         info = service_account_info() or {}
@@ -370,6 +420,8 @@ def classify_floodplain_error(exc):
 
 
 def _decode_floodplain_numpy(pixels, height, width):
+    # Earth Engine NumPy downloads have named bands. Verify the expected
+    # band and exactly the requested number of rows and columns.
     if not isinstance(pixels, np.ndarray) or not pixels.dtype.names or "Floodplain" not in pixels.dtype.names:
         raise ValueError("Expected a structured NumPy array with a Floodplain band.")
     raw = np.asarray(pixels["Floodplain"])
@@ -379,6 +431,8 @@ def _decode_floodplain_numpy(pixels, height, width):
 
 
 def _decode_floodplain_geotiff(payload, grid):
+    # The fallback response is a GeoTIFF in memory, so its size and grid
+    # registration can also be checked.
     if not isinstance(payload, (bytes, bytearray)):
         raise ValueError("Expected GeoTIFF binary data.")
     with rasterio.MemoryFile(bytes(payload)) as mem:
@@ -408,15 +462,16 @@ def _diagnose_floodplain_source(region, request):
     except Exception as exc:
         log_floodplain_provider_error("one-pixel compute", exc)
     try:
-        count = ee.ImageCollection(GFP_COLLECTION).filterBounds(region).size().getInfo()
-        if isinstance(count, (int, float)):
-            EE_LOG.warning("Floodplain provider diagnostic: %d GFPLAIN250 images intersect the requested study area.", int(count))
+        bands = ee.Image(GFP_ASSET).bandNames().getInfo()
+        EE_LOG.warning("Floodplain provider diagnostic: expected flood band present: %s.", "flood" in bands)
     except Exception as exc:
         log_floodplain_provider_error("GFPLAIN250 source availability", exc)
 
 
 def fetch_floodplain_pixels(request, grid, region, allow_projection_fallback=False):
     """Try NumPy encoding, then GeoTIFF encoding on the identical authorized grid."""
+    # First try NumPy (a compact numerical grid). If necessary, retry the
+    # same scientific expression as a georeferenced TIFF.
     try:
         pixels = ee.data.computePixels({**request, "fileFormat": "NUMPY_NDARRAY"})
     except Exception as exc:
@@ -458,6 +513,8 @@ def fetch_floodplain_pixels(request, grid, region, allow_projection_fallback=Fal
 
 def ee_grid_definition(grid, *, explicit_wkt=False):
     """Convert a raster grid to the Earth Engine PixelGrid REST schema."""
+    # Translate the Rasterio grid into the field names required by Earth's
+    # PixelGrid API. Scale describes cell size; translate gives grid origin.
     t = grid["transform"]
     crs = grid["crs"]
     definition = {
@@ -501,13 +558,24 @@ def geographic_download_grid(grid):
     }
 
 
-def export_floodplain(aoi, project, out_path, resolution=GRID_SCALE):
-    """Request the original GFPLAIN250 mask on the selected aligned grid."""
+def export_floodplain(aoi, project, out_path, resolution=GRID_SCALE, *, allow_empty=False):
+    """Request GFPLAIN250 on the aligned grid using the official masked image.
+
+    Preview mode permits a zero-pixel result, so a user can test upland
+    locations. Analysis mode cannot calculate a change percentage with no
+    mapped floodplain and stops before downloading land cover.
+    """
+    # The official dataset's catalog specifies its latitude limits. This
+    # check prevents interpreting outside-catalog territory as dry land.
+    south, north = aoi.total_bounds[[1, 3]]
+    if south < GFP_LATITUDE_RANGE[0] or north > GFP_LATITUDE_RANGE[1]:
+        raise ValueError("The selected boundary extends outside the cataloged GFPLAIN latitude range (56°S to 60°N). Use an appropriate local floodplain raster.")
     grid = build_grid(aoi, resolution)
     height, width, transform = grid["height"], grid["width"], grid["transform"]
     projected = aoi.to_crs(GRID_CRS)
     grid["floodplain_extraction"] = "Authenticated Earth Engine computePixels; equal-area WKT"
     geom = aoi.geometry.iloc[0]
+    # Authenticate once and convert the polygon into an Earth Engine geometry.
     with ee_lock():
         initialize_ee(project)
         try:
@@ -519,17 +587,19 @@ def export_floodplain(aoi, project, out_path, resolution=GRID_SCALE):
             log_floodplain_provider_error("prepare study geometry", exc)
             fail_floodplain("FP-207")
         try:
-            # Preserve the notebook's original GFPLAIN250 mask (raw 0 -> 1).
-            floodplain = (
-                ee.ImageCollection(GFP_COLLECTION)
-                .filterBounds(region).mosaic().select([0]).clip(region)
-                .remap([0], [1]).rename("Floodplain")
-                .unmask(0, sameFootprint=False).clip(region).toUint8()
-            )
+            # Earth Engine evaluates the equality on the original masked band.
+            # Only after that comparison do we convert masked pixels to 0.
+            # This matters because the source's valid floodplain code is 0,
+            # and filling the background before comparison would mark it as floodplain.
+            floodplain = official_floodplain_image().clip(region).unmask(
+                0, sameFootprint=False
+            ).toUint8()
         except Exception as exc:
             log_floodplain_provider_error("build GFPLAIN250 expression", exc)
             fail_floodplain(classify_floodplain_error(exc))
 
+        # Request the exact same grid used by the local land cover analysis.
+        # No colored image or rendered map tile is used for measurements.
         request = {
             "expression": floodplain,
             "bandIds": ["Floodplain"],
@@ -537,6 +607,8 @@ def export_floodplain(aoi, project, out_path, resolution=GRID_SCALE):
         }
         try:
             raw = fetch_floodplain_pixels(request, grid, region, allow_projection_fallback=True)
+        # If the provider rejects the equal-area projection, fetch a fine
+        # geographic grid and realign using nearest-neighbor resampling.
         except FloodplainProjectionError:
             EE_LOG.warning("Earth Engine rejected the equal-area projection; retrying with EPSG:4326 and local equal-area reprojection.")
             grid["floodplain_extraction"] = "Authenticated Earth Engine computePixels; EPSG:4326 fallback, local nearest-neighbor"
@@ -545,6 +617,8 @@ def export_floodplain(aoi, project, out_path, resolution=GRID_SCALE):
             # Download the same categorical mask in a supported CRS.
             source = fetch_floodplain_pixels(source_request, source_grid, region)
             try:
+                if not np.isin(source, [0, 1]).all():
+                    fail_floodplain("FP-205")
                 raw = np.zeros((height, width), dtype="uint8")
                 reproject(
                     source=np.asarray(source, dtype="uint8"), destination=raw,
@@ -556,18 +630,24 @@ def export_floodplain(aoi, project, out_path, resolution=GRID_SCALE):
                 log_floodplain_provider_error("local geographic raster reprojection", exc)
                 fail_floodplain("FP-205")
 
+    # Enforce the selected study boundary locally as a final precaution.
     try:
         inside = geometry_mask(
             [mapping(projected.geometry.iloc[0])], transform=transform,
             out_shape=(height, width), invert=True,
         )
+        # Reject unexpected values instead of silently accepting a wrong band.
+        if not np.isin(raw, [0, 1]).all():
+            fail_floodplain("FP-205")
         flood = ((raw == 1) & inside).astype("uint8")
     except FloodplainExtractionError:
         raise
     except Exception:
         fail_floodplain("FP-205")
-    if not flood.any():
-        raise ValueError("No GFPLAIN250 floodplain pixels were found in the selected boundary.")
+    if not inside.any():
+        raise ValueError("The selected boundary contains no analysis cell centers. Draw a larger boundary.")
+    if not flood.any() and not allow_empty:
+        raise ValueError("No GFPLAIN250 mapped floodplain pixels were found. The area may lack mapped floodplain or source coverage; try a wider boundary or an appropriate local raster.")
     try:
         write_raster(out_path, flood, grid, nodata=0)
     except Exception:
@@ -600,6 +680,8 @@ def validate_raster_file(path, *, source, max_pixels=None):
 
 def download_usgs_pair(years, work, report=None):
     """Use the notebook's authorized public year-to-raster lookup table."""
+    # The original notebook used a public table listing each year and its
+    # raster URL. Preserve this retrieval route for historical USGS data.
     archive = work / "USGS_lookup_table.zip"
     try:
         output = gdown.download(USGS_LOOKUP, str(archive), fuzzy=True, quiet=True)
@@ -615,6 +697,7 @@ def download_usgs_pair(years, work, report=None):
         source_diagnostic("USGS lookup", exc)
         raise SourceRetrievalError("The USGS year lookup archive could not be accessed. Check provider access or use local input.") from None
     paths, provenance = [], []
+    # Each selected year must have exactly one matching record.
     for year in years:
         if report:
             report(f"USGS modeled land cover, {year}")
@@ -651,6 +734,8 @@ def nlcd_wcs_request(aoi, year):
         raise SourceRetrievalError(
             "The native 30 m NLCD coverage request is too large. Select a smaller study boundary, explicitly choose the nationwide archive, or upload pre-clipped data."
         )
+    # WCS returns numeric land cover values, unlike a WMS map image. Ask
+    # for one year, one clipped extent and the provider's native 30 m grid.
     return {
         "service":"WCS", "version":"1.0.0", "request":"GetCoverage",
         "coverage": f"{NLCD_WCS_WORKSPACE}:{NLCD_WCS_WORKSPACE.removeprefix('mrlc_')}",
@@ -663,6 +748,7 @@ def nlcd_wcs_request(aoi, year):
 def download_nlcd(year, work, aoi, method="wcs", report=None):
     """Read a small categorical WCS crop or an explicitly selected C1V2 archive."""
     try:
+        # The cropped WCS request normally avoids a large national download.
         if method == "wcs":
             request = nlcd_wcs_request(aoi, year)
             path = download_file(NLCD_WCS_URL, work / f"NLCD_{year}_WCS.tif",
@@ -684,6 +770,8 @@ def download_nlcd(year, work, aoi, method="wcs", report=None):
                           "response_grid":response_grid,
                           "url":NLCD_WCS_URL,"native_crs":"EPSG:5070","native_resolution_m":30,
                           "request":request,"collection_note":"Service date was requested explicitly; published service revision may change."}
+        # The explicit archive option preserves the earlier Collection 1.2
+        # workflow, without silently switching source when WCS fails.
         elif method == "archive":
             name = f"Annual_NLCD_LndCov_{year}_CU_C1V2"
             url = NLCD_BASE + name + ".zip"
@@ -707,6 +795,7 @@ def download_nlcd(year, work, aoi, method="wcs", report=None):
 
 def download_esa(year, work, aoi, report=None):
     """Keep the notebook version split and subset the categorical NetCDF locally."""
+    # Copernicus supplies different dataset versions for the two time ranges.
     version = "v2_0_7cds" if year < 2016 else "v2_1_1"
     archive = work / f"ESA_{year}.zip"
     key = setting("CDS_KEY")
@@ -718,6 +807,8 @@ def download_esa(year, work, aoi, report=None):
     try:
         if report:
             report(f"Copernicus request queued for {year}; this service may take several minutes.")
+        # Submit the server-side CDS request. The owner must accept the
+        # dataset terms and supply a private token for online ESA data.
         client = cdsapi.Client(**kwargs, quiet=True, timeout=60, retry_max=6)
         client.retrieve(
             "satellite-land-cover",
@@ -738,6 +829,8 @@ def download_esa(year, work, aoi, report=None):
             archive.rename(nc)
         west, south, east, north = aoi.total_bounds
         output = work / f"ESA_{year}.tif"
+        # NetCDF is a scientific multidimensional data format. Extract the
+        # geographic land cover variable, then save a categorical GeoTIFF.
         with xr.open_dataset(nc, mask_and_scale=False) as ds:
             data = ds["lccs_class"].squeeze(drop=True)
             if "lat" not in data.dims or "lon" not in data.dims:

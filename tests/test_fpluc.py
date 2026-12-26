@@ -1,5 +1,13 @@
-"""Offline scientific, GIS export and Streamlit smoke tests."""
+"""Automated verification using small synthetic geographic datasets.
+
+These tests check expected calculations, no-data handling, projection
+fallback behavior, UI construction and generated output files without cloud
+credentials. Synthetic values are deliberately invented so the correct
+answer can be calculated by hand. They are not measurements of Dallas.
+"""
 import io
+import re
+import base64
 import json
 import tempfile
 import unittest
@@ -16,18 +24,21 @@ from shapely.geometry import box
 import sources
 from analysis import (
     normalized_aoi, validate_selection, build_grid, inside_mask, change_map,
-    class_statistics, area_stats, cell_area_km2, _aligned_values, reclassify,
+    class_statistics, area_stats, cell_area_km2, _aligned_values, reclassify, floodplain_coverage,
 )
 from config import CLASS_NAMES, RECLASS, GRID_RESOLUTIONS
 from processing import run_analysis
 from jobs import submit_job
-from visualization import aoi_map
+from visualization import aoi_map, make_result_map, _display_grid, _add_raster, FLOOD_COLOR, _base_map
+from PIL import Image
 
 
+# A small coordinate rectangle near Dallas is convenient for test grids.
 def study():
     return normalized_aoi(gpd.GeoDataFrame(geometry=[box(-96.82,32.75,-96.79,32.78)],crs=4326))
 
 
+# Create a temporary georeferenced raster in memory, optionally with nodata.
 def tif_bytes(grid, values, nodata=None, mask=None):
     with MemoryFile() as mem:
         with mem.open(driver="GTiff",width=grid["width"],height=grid["height"],count=1,
@@ -38,6 +49,7 @@ def tif_bytes(grid, values, nodata=None, mask=None):
         return mem.read()
 
 
+# Build three tiny artificial grids with known changes and missing values.
 def local_fixture():
     aoi=study()
     grid=build_grid(aoi,250)
@@ -59,7 +71,10 @@ def local_fixture():
     return kwargs,grid,len(idx)
 
 
+# unittest runs each method starting with test_ and compares actual with
+# expected outputs. A failure flags a regression for the developer.
 class TestFPLUC(unittest.TestCase):
+# Check that spacing really determines cell area and invalid input fails.
     def test_resolutions_and_validation(self):
         aoi=study()
         for res in GRID_RESOLUTIONS:
@@ -71,6 +86,7 @@ class TestFPLUC(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_selection(aoi,"NLCD",1985,2020,100)
 
+# Test all 49 class combinations, including 42 off-diagonal transitions.
     def test_all_class_transitions_and_missing(self):
         a=np.repeat(np.arange(1,8,dtype="uint8"),7).reshape(7,7)
         b=np.tile(np.arange(1,8,dtype="uint8"),7).reshape(7,7)
@@ -89,11 +105,13 @@ class TestFPLUC(unittest.TestCase):
         self.assertEqual(changes[0,0],255)
         self.assertEqual(np.count_nonzero(valid),48)
 
+# Verify all original dataset-to-common-category lookup tables.
     def test_reclassification(self):
         for source, group in RECLASS.items():
             raw=np.array([*group,9999,np.nan])
             self.assertEqual(reclassify(raw,source).tolist(),[*group.values(),0,0])
 
+# Do not confuse internal masks, nodata values or fractional data.
     def test_nodata_and_masks(self):
         grid=build_grid(study(),250)
         arr=np.full((grid["height"],grid["width"]),6,dtype="uint8")
@@ -111,6 +129,7 @@ class TestFPLUC(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _aligned_values(p,grid)
 
+# Validate ZIP contents, spatial metadata, count totals, and raster codes.
     def test_full_local_workflow_and_archive(self):
         kwargs,grid,n=local_fixture()
         job=submit_job(**kwargs)
@@ -137,6 +156,7 @@ class TestFPLUC(unittest.TestCase):
         self.assertIn("Detected change",result["map_html"])
         self.assertIn("Initial land cover",result["map_html"])
 
+# Pretend to be an Earth Engine response to exercise the fallback path.
     def test_ee_grid_and_geographic_fallback_mock(self):
         aoi=study()
         with tempfile.TemporaryDirectory() as temp:
@@ -152,6 +172,90 @@ class TestFPLUC(unittest.TestCase):
                     self.assertEqual("EPSG:4326 fallback" in grid["floodplain_extraction"],fallback)
         self.assertIn("geocoder",aoi_map().get_root().render().lower())
 
+    def test_official_mask_expression(self):
+        """Simulate the original zero-valued flood band with masked background.
+
+        Both raw pixels have value zero, but only the unmasked one may be
+        identified as floodplain. The test checks the order of operations
+        and the official asset identifier without contacting Earth Engine.
+        """
+        class FakeImage:
+            def __init__(self, values, valid):
+                self.values = np.asarray(values)
+                self.valid = np.asarray(valid, dtype=bool)
+            def select(self, name):
+                if name != "flood":
+                    raise AssertionError("Expected official flood band")
+                return self
+            def eq(self, value):
+                return FakeImage(self.values == value, self.valid)
+            def mask(self):
+                return FakeImage(self.valid, np.ones_like(self.valid))
+            def updateMask(self, other):
+                return FakeImage(self.values, self.valid & other.values.astype(bool))
+            def rename(self, name):
+                if name != "Floodplain":
+                    raise AssertionError("Unexpected output band name")
+                return self
+            def toUint8(self):
+                return FakeImage(self.values.astype("uint8"), self.valid)
+        original = FakeImage([0,0,5],[True,False,True])
+        with patch.object(sources.ee,"Image",return_value=original) as factory:
+            output=sources.official_floodplain_image()
+            factory.assert_called_once_with("IAHS/GFPLAIN250/v0")
+        np.testing.assert_array_equal(np.where(output.valid,output.values,0),[1,0,0])
+
+    def test_mixed_and_empty_floodplain_preview(self):
+        """Use a wider synthetic study with an artificial floodplain strip."""
+        aoi=normalized_aoi(gpd.GeoDataFrame(geometry=[box(-96.92,32.70,-96.72,32.88)],crs=4326))
+        with tempfile.TemporaryDirectory() as temp, patch.object(sources,"initialize_ee"),patch.object(sources,"ee",MagicMock()):
+            def strip(req,grid,region,allow_projection_fallback=False):
+                raw=np.zeros((grid["height"],grid["width"]),dtype="uint8")
+                raw[:,grid["width"]//3:grid["width"]//2]=1
+                return raw
+            with patch.object(sources,"fetch_floodplain_pixels",side_effect=strip):
+                f,g=sources.export_floodplain(aoi,"mock",Path(temp)/"mask.tif")
+                coverage=floodplain_coverage(aoi,f,g)
+                self.assertGreater(coverage["floodplain_pct_study"],0)
+                self.assertLess(coverage["floodplain_pct_study"],30)
+                self.assertFalse(f[~inside_mask(aoi,g)].any())
+            with patch.object(sources,"fetch_floodplain_pixels",side_effect=lambda req,g,region,**kw:np.zeros((g["height"],g["width"]),dtype="uint8")):
+                f,g=sources.export_floodplain(aoi,"mock",Path(temp)/"empty.tif",allow_empty=True)
+                self.assertEqual(floodplain_coverage(aoi,f,g)["floodplain_pct_study"],0)
+                with self.assertRaisesRegex(ValueError,"No GFPLAIN250"):
+                    sources.export_floodplain(aoi,"mock",Path(temp)/"empty.tif")
+            with patch.object(sources,"fetch_floodplain_pixels",side_effect=lambda req,g,region,**kw:np.full((g["height"],g["width"]),7,dtype="uint8")):
+                with self.assertRaises(sources.FloodplainExtractionError):
+                    sources.export_floodplain(aoi,"mock",Path(temp)/"invalid.tif")
+
+    def test_exclusive_map_control_and_transparency(self):
+        """Confirm only the change group is attached to the map at startup.
+
+        Also inspect the PNG alpha channel to ensure unmapped/background
+        pixels stay transparent and no rectangular blue backdrop is drawn.
+        """
+        aoi=study()
+        grid=build_grid(aoi,250)
+        f=inside_mask(aoi,grid).astype("uint8")
+        f[:,grid["width"]//2:]=0
+        a=np.where(f,6,0).astype("uint8")
+        b=np.where(f,2,0).astype("uint8")
+        c,valid=change_map(a,b,f)
+        html=make_result_map(aoi,f,a,b,c,grid,area_stats(f,c,valid,grid),1985,2022,False)
+        for label,visible in [("Detected change",True),("Floodplain",False),("Initial land cover (1985)",False),("Final land cover (2022)",False)]:
+            match=re.search(r'"'+re.escape(label)+r'"\s*:\s*(feature_group_[a-f0-9]+)',html)
+            self.assertIsNotNone(match,label)
+            self.assertEqual(bool(re.search(re.escape(match.group(1))+r"\.addTo\(map_",html)),visible,label)
+        self.assertIn('collapsed: false',html)
+        m=_base_map(aoi)
+        layer=_add_raster(m,f,grid,_display_grid(grid),{1:FLOOD_COLOR},"Test",True,aoi=aoi)
+        image_overlay=next(iter(layer._children.values()))
+        png=base64.b64decode(image_overlay.url.split(",",1)[1])
+        alpha=np.asarray(Image.open(io.BytesIO(png)))[:,:,3]
+        self.assertTrue((alpha==0).any())
+        self.assertTrue((alpha>0).any())
+
+# A smoke test starts the interface and checks essential controls/results.
     def test_streamlit_smoke(self):
         from streamlit.testing.v1 import AppTest
         a=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"app.py")).run(timeout=30)

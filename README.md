@@ -1,12 +1,21 @@
-# Floodplain Land Use Change (FPLUC) v1.1
+# Floodplain Land Use Change (FPLUC) v1.1.1
 
 An interactive Streamlit adaptation of *Detection of Floodplain Land Use Change Using Web-based Python Programming*, originally developed by Qianjin Zheng and Adnan Rajib, Hydrology and Hydroinformatics Innovation (H2I) Lab, University of Texas at Arlington.
 
 **Streamlit adaptation developed by [Mohammad Shaito, PhD](https://sites.google.com/view/mohammad-shaito/).**
 
-Live app: [Floodplain Land Use Change](https://floodplain-land-use-change.streamlit.app/). This package is the proposed v1.1 source; the live URL changes only when you deploy it.
+Live app: [Floodplain Land Use Change](https://fplucv1.streamlit.app/). This package is the v1.1.1 update; the live URL changes only when you deploy it.
 
-## What's new
+## What changed in v1.1.1
+
+- Only detected change opens on the result map. Native Leaflet radio controls switch among detected change, floodplain, initial land cover and final land cover without overlapping them. Basemap and study boundary remain independently selectable.
+- Display pixels are clipped to the study boundary and background is transparent. The full scientific raster and its pixel-center area calculations are unchanged by this display adjustment.
+- Online floodplain retrieval uses the documented official Earth Engine image, IAHS/GFPLAIN250/v0, instead of the community mosaic. Only valid zero-valued pixels are mapped to 1, before any masked areas are filled with 0. The same expression drives optional global tiles and selected-area extraction. No silent fallback to the previous asset.
+- Show study-grid area, mapped-cell count and floodplain percentage in preview, results and metadata. A review notice appears at 90% or higher, not an error and not a scientific cutoff. A zero result is permitted in preview, but the change analysis halts if there is no mapped floodplain.
+- All eight Python modules and the test file include expanded plain-language comments and reading guidance. See [CODE_GUIDE.md](CODE_GUIDE.md).
+- Scientific land cover mappings, change rules, NLCD WCS access and original developer credits are preserved.
+
+## Existing v1.1 capabilities
 
 - Modular source: app, data retrieval, geospatial analysis, processing, GIS exports, visualization, background jobs and common configuration.
 - Search a place on the interactive map, then draw a rectangle or polygon, or upload one polygon boundary.
@@ -39,8 +48,9 @@ Local raster mode does not require Earth Engine or Copernicus credentials.
 1. Extract this ZIP. Upload its **contents**, not the containing folder, to the existing GitHub repository root. Replace the previous app, README and requirements files; include every new Python module and the .streamlit configuration. Do not upload private credentials.
 2. Keep the existing Streamlit deployment, main branch and entry point `app.py`. Use Python 3.11 or 3.12. Streamlit Community Cloud detects the changed requirements.
 3. Keep the existing working secrets in the Streamlit Cloud advanced settings. No reason to regenerate a working Earth Engine key for this upgrade. If configuring a new deployment, use the names below; do not commit the real secrets file.
-4. Reboot the app if necessary. Confirm the new header says FPLUC v1.1. A first cold start may take time while the dependencies install.
-5. Smoke-test a small Dallas-area rectangle, select Annual NLCD, 1985 and 2022, 250 m, and the default cropped WCS option. Preview the selected floodplain; then run the analysis. Check the four result tabs and downloaded ZIP.
+4. Reboot the app if necessary. Confirm the new header says FPLUC v1.1.1. A first cold start may take time while the dependencies install.
+5. Smoke-test a larger Dallas-area polygon around the Trinity River corridor and adjacent upland areas. Select Annual NLCD, 1985 and 2022, 250 m, and the cropped WCS option. Preview the selected floodplain, check the mapped percentage and its spatial pattern, then run the analysis. Check the four result tabs and downloaded ZIP. Also try a smaller upland-only area in preview mode. A zero result is permitted but does not demonstrate zero flood risk. Use an independent authoritative map (e.g. [FEMA Flood Map Service Center](https://msc.fema.gov/)) for comparison in the US. FEMA's regulatory and GFPLAIN's geomorphological methods differ, so expect differences.
+6. Note: this package changes the official floodplain asset used by online mode; authenticated extraction with this asset was not tested locally. Do not rely on new results for research until a live mixed-coverage test and external reference comparison are complete.
 
 For local online mode, copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` and replace placeholders privately:
 
@@ -48,13 +58,13 @@ For local online mode, copy `.streamlit/secrets.toml.example` to `.streamlit/sec
 - `EE_SERVICE_ACCOUNT_JSON`: complete service-account JSON (triple-single-quoted TOML string or secret table). Alternatively use authorized Google application-default credentials locally.
 - `CDS_KEY`: Copernicus CDS personal access token (required only for online ESA/C3S).
 
-Enable the [Earth Engine API](https://developers.google.com/earth-engine/guides/access), grant the service account the required Earth Engine access, and ensure the community GFPLAIN asset is accessible. For CDS, accept the satellite-land-cover dataset terms and configure [CDS API access](https://cds.climate.copernicus.eu/how-to-api). Visitors are never asked for these credentials.
+Enable the [Earth Engine API](https://developers.google.com/earth-engine/guides/access), grant the service account the required Earth Engine access, and ensure the official GFPLAIN image is accessible. For CDS, accept the satellite-land-cover dataset terms and configure [CDS API access](https://cds.climate.copernicus.eu/how-to-api). Visitors are never asked for these credentials.
 
 ## Data
 
 | Source | Year range configured | Coverage and method |
 | --- | --- | --- |
-| GFPLAIN250m | Static | Global geomorphological floodplain mask; authenticated Earth Engine computePixels |
+| GFPLAIN250m | Static | Geomorphological floodplain map; official IAHS/GFPLAIN250/v0 between 56°S and 60°N; authenticated Earth Engine computePixels |
 | USGS modeled historical land cover | 1941 to 2000 | CONUS; original notebook year-to-raster lookup table |
 | Annual NLCD | 1985 to 2025 | CONUS; nominal 30 m categorical land cover, default official MRLC WCS crop or Collection 1.2 archive |
 | ESA/C3S | 1992 to 2022 | Global where the dataset is available; original CDS version split |
@@ -76,11 +86,11 @@ Draw or upload a polygon covering the desired study area. Shapefile ZIPs must ha
 
 The equal-area EPSG:6933 analysis grid is snapped to a global meter lattice. Categorical rasters are aligned using nearest-neighbor resampling. Pixel-center intersection defines boundary inclusion. The original seven-category reclassification dictionaries are preserved. Source classes that are not recognized are missing, not unchanged.
 
-The floodplain mask defines potentially mapped floodplain, not a regulatory delineation, predicted flood extent or risk. A class comparison requires valid land cover in both dates. The result reports change area divided by both comparable floodplain area and total mapped floodplain area, plus comparable coverage. All matrix cells and the chart use comparable cells only.
+The floodplain mask represents mapped geomorphological floodplain, not a regulatory delineation, predicted flood extent or risk. The denominator for mapped floodplain / study area is all cells whose centers lie within the selected polygon; this is distinct from the comparable land-cover coverage percentage. Masked or absent source data means not mapped, not proven upland. Review high mapped percentages relative to an independent map. A class comparison requires valid land cover in both dates. The result reports change area divided by both comparable floodplain area and total mapped floodplain area, plus comparable coverage. All matrix cells and the chart use comparable cells only.
 
 The default rule counts every unequal category, including decreases in numeric codes. The optional legacy rule counts only a positive numeric difference. The category codes are not ordinal severity or risk measures. In either mode the matrix shows all class-to-class transitions. Intra-class or intermediate changes between the two dates are not detected. A coarser target grid can miss small features and does not improve the accuracy of the source products. Results are grid estimates and may differ from original notebook outputs.
 
-The analysis is capped at 2,000,000 target cells, maximum dimension 9,900; the WCS crop is additionally capped at 20,000,000 native cells. Larger requests may need a coarser grid, smaller study area, or clipped local inputs. National archives and CDS data have size/storage limits; large downloads may not fit shared-cloud resources. Vector exports are capped by complexity, retaining complete GeoTIFFs and an omission note if necessary. HTML previews are downsampled for display. Map search, basemaps and global tiles require external map services.
+The analysis is capped at 2,000,000 target cells, maximum dimension 9,900; the WCS crop is additionally capped at 20,000,000 native cells. Larger requests may need a coarser grid, smaller study area, or clipped local inputs. National archives and CDS data have size/storage limits; large downloads may not fit shared-cloud resources. Vector exports are capped by complexity, retaining complete GeoTIFFs and an omission note if necessary. HTML previews are resampled and clipped for display, not for area calculation. Map search, basemaps and global tiles require external map services.
 
 ## Outputs
 
@@ -105,12 +115,12 @@ The analysis is capped at 2,000,000 target cells, maximum dimension 9,900; the W
 python -m unittest discover -s tests -v
 ```
 
-Seven included tests cover alignment including internal masks and nodata, class mapping, all 49 class transitions, both change rules, grid resolutions, mock Earth Engine projection fallback, local end-to-end background job and GIS ZIP, and a Streamlit UI smoke test. Live MRLC WCS downloads were also tested for 1985, 2022 and 2025 near Dallas, returning 30 m categorical GeoTIFFs in EPSG:5070 with different class distributions by date. The new version was not tested against an authenticated Earth Engine project, the nationwide archive, the USGS lookup or CDS. Verify these with owner credentials and actual source data after deployment. Testing does not establish the scientific accuracy of source products.
+Ten included offline tests cover alignment including internal masks and nodata, reclassification, all 49 class transitions and both change rules, grid resolutions, a mock Earth Engine projection fallback, a local end-to-end background job and GIS ZIP, Streamlit UI smoke testing, a simulated official zero-valued masked floodplain image, a wider synthetic mixed/empty floodplain, and generated map controls/PNG transparency. Live MRLC WCS downloads were tested for 1985, 2022 and 2025 during v1.1 development; its retrieval pathway remains unchanged. The live official IAHS image was not contacted with an authenticated Earth Engine project for v1.1.1. The nationwide archive, original USGS lookup and CDS were not verified live. Verify these with owner credentials and actual source data after deployment. Testing does not establish the scientific accuracy of source products.
 
 ## References and official resources
 
 - [Original H2I Floodplain Land Use Change notebook](https://tinyurl.com/CT-FPLU-change)
-- Nardi et al. (2019), [GFPLAIN250m](https://doi.org/10.1038/sdata.2018.309); [Earth Engine Community Catalog](https://gee-community-catalog.org/projects/gfplain250/)
+- Nardi et al. (2019), [GFPLAIN250m](https://doi.org/10.1038/sdata.2018.309); [official Earth Engine catalog](https://developers.google.com/earth-engine/datasets/catalog/IAHS_GFPLAIN250_v0)
 - [USGS historical land cover](https://doi.org/10.5066/F7KK99RR)
 - [Annual NLCD Collection 1.2](https://www.usgs.gov/centers/eros/news/annual-nlcd-collection-12-now-available); [MRLC data services](https://www.mrlc.gov/data-services-page)
 - [Copernicus CDS satellite land cover](https://cds.climate.copernicus.eu/datasets/satellite-land-cover)

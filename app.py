@@ -1,7 +1,20 @@
-"""FPLUC v1.1 Streamlit interface (deploy this file from the repository root)."""
+"""FPLUC v1.1.1: the application interface.
+
+READ THIS FILE FIRST if you are unfamiliar with programming.
+Each Streamlit command beginning with st. draws something on the webpage:
+for example st.button creates a button, st.radio offers choices and st.metric
+shows a numerical result. This file collects the researcher's choices and
+presents the results. It does not calculate the scientific areas itself;
+processing.py and analysis.py do that. A function (def) is a named sequence of
+instructions, and a dictionary is a set of named values, such as study years.
+
+Original tool: Qianjin Zheng and Adnan Rajib, H2I Lab, University of Texas at Arlington.
+Streamlit adaptation: Mohammad Shaito, PhD (https://sites.google.com/view/mohammad-shaito/).
+"""
 
 from __future__ import annotations
 
+# Standard Python tools for file identification, temporary storage and safe errors.
 import hashlib
 import logging
 import re
@@ -10,6 +23,8 @@ import traceback
 import zipfile
 from pathlib import Path
 
+# Specialist libraries: Altair draws charts, GeoPandas works with geographic
+# boundaries, Streamlit builds the web page, and Folium makes interactive maps.
 import altair as alt
 import geopandas as gpd
 import pandas as pd
@@ -18,11 +33,13 @@ from shapely.geometry import shape
 from streamlit_folium import st_folium
 
 import sources
-from analysis import normalized_aoi, load_uploaded_aoi, build_grid, validate_selection, local_floodplain, cell_area_km2
-from config import VERSION, SOURCES, GRID_RESOLUTIONS, CLASS_NAMES, MAX_UPLOAD_BYTES
+from analysis import normalized_aoi, load_uploaded_aoi, build_grid, validate_selection, local_floodplain, cell_area_km2, floodplain_coverage
+from config import VERSION, SOURCES, GRID_RESOLUTIONS, CLASS_NAMES, MAX_UPLOAD_BYTES, HIGH_FLOODPLAIN_PCT
 from jobs import JobCancelled, submit_job
 from visualization import aoi_map, make_preview_map
 
+# Keep technical messages in the server log. The public page shows only safe,
+# understandable errors. Attribution and help text are stored in one place.
 APP_LOG = logging.getLogger("fpluc.app")
 DEVELOPER = "Developed by **[Mohammad Shaito, PhD](https://sites.google.com/view/mohammad-shaito/)**"
 SOURCE_LABELS = {
@@ -31,6 +48,8 @@ SOURCE_LABELS = {
     "ESA":"ESA / C3S | global satellite land cover",
     "Harmonized":"Already harmonized | seven classes",
 }
+# Each entry supplies the small question-mark tooltip beside a user option.
+# Changing these explanations does not change the scientific method.
 HELP = {
     "name":"Use up to 64 letters, numbers, underscores or hyphens. This name appears in the output ZIP.",
     "mode":"Online mode retrieves data using the app owner's server configuration. Local mode uses three georeferenced GeoTIFFs and needs no cloud credentials.",
@@ -54,6 +73,8 @@ HELP = {
 
 
 def format_elapsed(seconds):
+    # Convert the elapsed number of seconds into a human-readable clock.
+    # divmod divides a number and keeps its remainder for the next unit.
     seconds = max(0,int(seconds))
     hours, rem = divmod(seconds,3600)
     minutes, secs = divmod(rem,60)
@@ -61,6 +82,8 @@ def format_elapsed(seconds):
 
 
 def about_panel():
+    # A collapsed dropdown keeps the main workflow uncluttered while making
+    # authorship, references, methodology and limitations easy to find.
     with st.expander(f"About FPLUC v{VERSION}", expanded=False):
         st.markdown(
             "Floodplain Land Use Change (FPLUC) detects differences between two categorical "
@@ -74,13 +97,13 @@ def about_panel():
         )
         st.markdown("""
 **Data and references**
-- [GFPLAIN250m, Nardi et al. (2019)](https://doi.org/10.1038/sdata.2018.309) and [Earth Engine Community Catalog](https://gee-community-catalog.org/projects/gfplain250/).
+- [GFPLAIN250m, Nardi et al. (2019)](https://doi.org/10.1038/sdata.2018.309) and [official Earth Engine catalog](https://developers.google.com/earth-engine/datasets/catalog/IAHS_GFPLAIN250_v0).
 - [USGS modeled historical land cover](https://doi.org/10.5066/F7KK99RR) and [land cover projections](https://doi.org/10.5066/P95AK9HP).
 - [Annual NLCD Collection 1.2](https://www.usgs.gov/centers/eros/news/annual-nlcd-collection-12-now-available) and [MRLC WCS data services](https://www.mrlc.gov/data-services-page).
 - [ESA / C3S Copernicus satellite land cover](https://cds.climate.copernicus.eu/datasets/satellite-land-cover).
 - [Earth Engine PixelGrid](https://developers.google.com/earth-engine/reference/rest/v1/PixelGrid).
 
-**Method:** Harmonize source codes into seven groups; align categorical grids by nearest neighbor in EPSG:6933; detect differences only in cells with valid classes at both dates. Area is computed from cell size. The matrix uses comparable coverage, not the full boundary.
+**Method:** Online floodplain extraction uses the official IAHS/GFPLAIN250/v0 valid-data mask. Harmonize source codes into seven groups; align categorical grids by nearest neighbor in EPSG:6933; detect differences only in cells with valid classes at both dates. Area is computed from cell size. The matrix uses comparable coverage, not the full boundary.
 
 **Limitations:** GFPLAIN is static geomorphological mapping, not a flood prediction or regulatory map. A change within a harmonized category or between the two selected dates that reverses before the final date is not detected. The legacy rule is not an ordinal severity measure. Validate results before research or planning use.
 """)
@@ -89,9 +112,12 @@ def about_panel():
 
 def job_panel():
     """Live elapsed clock. The fragment polls the background job every second."""
+    # A session is one visitor's current app state. Check the visitor's
+    # background job without restarting an already running analysis.
     job = st.session_state.get("job")
     if not job:
         return
+    # Retrieve the current processing stage and elapsed clock from the worker.
     messages, progress, elapsed = job.snapshot()
     c1,c2 = st.columns([3,1])
     with c1:
@@ -104,6 +130,8 @@ def job_panel():
         with st.expander("Processing log",expanded=False):
             for message in messages:
                 st.caption(message)
+    # A future represents a result that may not be ready yet. When it is
+    # ready, transfer the result into session memory or show its safe error.
     if job.future.done():
         st.session_state["last_elapsed"] = elapsed
         try:
@@ -121,6 +149,8 @@ def job_panel():
             st.session_state["analysis_error"] = "Analysis could not finish at the reported stage (APP-901). Check the server's diagnostic log."
         st.session_state.pop("job",None)
         st.rerun()
+    # Cancellation requests a safe stopping point rather than interrupting
+    # a remote service or file write halfway through.
     if st.button("Cancel analysis",key="cancel_job",help=HELP["cancel"],disabled=job.cancelling):
         job.cancel()
     if job.cancelling:
@@ -133,6 +163,8 @@ live_job_panel = st.fragment(run_every=1.0)(job_panel)
 
 def selected_preview(aoi,resolution,project,local,upload):
     """Use authenticated computePixels for an AOI, or its uploaded binary mask."""
+    # Preview and analysis must use the same cell spacing and study polygon.
+    # The preview retrieves only floodplain, not the two land cover datasets.
     grid = build_grid(aoi,resolution)
     with tempfile.TemporaryDirectory(prefix="fpluc_preview_") as temp:
         p = Path(temp)
@@ -141,10 +173,10 @@ def selected_preview(aoi,resolution,project,local,upload):
                 raise ValueError("Upload a binary floodplain raster first.")
             path = p/"mask.tif"
             path.write_bytes(upload.getvalue())
-            flood,grid = local_floodplain(path,aoi,grid)
+            flood,grid = local_floodplain(path,aoi,grid,allow_empty=True)
         else:
-            flood,grid = sources.export_floodplain(aoi,project,p/"mask.tif",resolution)
-        return make_preview_map(aoi,flood,grid), float(flood.sum()*cell_area_km2(grid))
+            flood,grid = sources.export_floodplain(aoi,project,p/"mask.tif",resolution,allow_empty=True)
+        return make_preview_map(aoi,flood,grid), float(flood.sum()*cell_area_km2(grid)), floodplain_coverage(aoi,flood,grid), grid.get("local_mask_valid_pct_aoi")
 
 
 def render_map(html, height):
@@ -162,7 +194,23 @@ def width_option():
     return {"width": "stretch"} if hasattr(st, "iframe") else {"use_container_width": True}
 
 
+def show_floodplain_review(coverage, mask_valid_pct=None):
+    """Flag unusually high or empty mapped coverage without changing the data."""
+    pct = coverage["floodplain_pct_study"]
+    st.caption(f"Study area on analysis grid: {coverage['study_grid_km2']:,.2f} km². "
+               f"Mapped floodplain: {pct:.2f}% ({coverage['mapped_floodplain_cells']:,} of "
+               f"{coverage['study_grid_cells']:,} cells).")
+    if pct >= HIGH_FLOODPLAIN_PCT:
+        st.warning("Mapped floodplain occupies at least 90% of the study grid. This may be genuine for a floodplain-focused boundary. Preview a larger mixed floodplain/upland area and compare with an independent map before interpreting results.")
+    elif pct == 0:
+        st.info("No mapped floodplain cells were found. This does not establish the absence of flood hazard; source coverage may be incomplete.")
+    if mask_valid_pct is not None and mask_valid_pct < 99.99:
+        st.warning(f"The uploaded floodplain mask has valid data in {mask_valid_pct:.2f}% of study cells. Missing mask coverage is excluded.")
+
+
 def display_results(result):
+    # Results arrive as named tables, GIS files, metadata and an HTML map.
+    # The display below reads them without recalculating measured areas.
     s = result["summary"]
     st.subheader("3. Analysis results")
     st.caption(
@@ -171,6 +219,8 @@ def display_results(result):
     )
     if "last_elapsed" in st.session_state:
         st.success(f"Analysis complete. Elapsed time: {format_elapsed(st.session_state['last_elapsed'])}")
+    # Four headline metrics report mapped floodplain, matched valid area,
+    # detected change and the percentage with the matched-area denominator.
     cols = st.columns(4)
     cols[0].metric("Mapped floodplain",f"{s['floodplain_km2']:,.2f} km²",help="Area of the binary mapped floodplain mask within the study boundary.")
     cols[1].metric("Comparable area",f"{s['comparable_km2']:,.2f} km²",help="Floodplain cells with recognized land cover classes in both years.")
@@ -179,6 +229,8 @@ def display_results(result):
     st.caption(f"Change / total mapped floodplain: {s['change_pct_floodplain']:.2f}%. "
                f"Comparable coverage: {s['coverage_pct']:.2f}%. "
                f"Full-grid cell area: {s['cell_area_km2']:.4f} km².")
+    if "floodplain_pct_study" in s:
+        show_floodplain_review(s)
     if s["coverage_pct"] < 99.99:
         st.warning("Some mapped floodplain cells lack recognized land cover in one or both years. "
                    "Use comparable coverage to interpret the percentage; missing cells are not counted as unchanged.")
@@ -194,12 +246,16 @@ def display_results(result):
         for note in result["notes"]:
             st.warning(note)
 
+    # Separate maps, comparison chart, transitions and source documentation
+    # into tabs. They describe the same analysis, not independent estimates.
     tabs = st.tabs(["Interactive maps","Land cover comparison","Transition matrix","Data provenance"])
     with tabs[0]:
-        st.caption("Use the map's layer control to switch between the floodplain, initial and final land cover and detected change. The HTML preview is downsampled; use GeoTIFFs for measurements.")
+        st.caption("The change map opens by default. Select one analytical layer at a time using the map controls. The preview is clipped for display; use the exported GeoTIFFs for measurements.")
         render_map(result["map_html"],height=585)
     with tabs[1]:
         st.caption("The chart and table use exactly the same comparable cells at both dates.")
+        # Convert paired initial/final area columns to a format suitable for
+        # a grouped bar chart. Both years use the same valid comparison cells.
         frame = result["classes"]
         comparison = frame.melt(id_vars="Class",value_vars=["Initial (km²)","Final (km²)"],
                                 var_name="Period",value_name="Area (km²)")
@@ -222,6 +278,8 @@ def display_results(result):
         matrix = result["matrix"] if is_area else result["count_matrix"]
         st.caption("Rows = initial class; columns = final class. Diagonal = unchanged. "
                    f"All off-diagonal transitions total {s['all_class_transition_km2']:,.2f} km².")
+        # Convert the 7-by-7 matrix to one row per class pairing, enabling
+        # the interactive heatmap. Rows describe initial classes.
         long = matrix.rename_axis("Initial").reset_index().melt(id_vars="Initial",var_name="Final",value_name="Value")
         heat = alt.Chart(long).mark_rect().encode(
             x=alt.X("Final:N",sort=list(CLASS_NAMES.values()),title="Final class",axis=alt.Axis(labelAngle=-35)),
@@ -234,12 +292,15 @@ def display_results(result):
     with tabs[3]:
         st.write("Floodplain retrieval:",s["floodplain_extraction"])
         st.json(result["metadata"],expanded=False)
+    # Offer one ZIP containing all scientific outputs and their provenance.
     st.download_button("Download all GIS results (.zip)",result["archive"],
                        file_name=result["filename"],mime="application/zip",type="primary",help=HELP["download"])
 
 
 def main():
-    st.set_page_config(page_title="Floodplain Land Use Change | FPLUC v1.1",page_icon="🌊",layout="wide")
+    # The main function constructs the page in reading order: title,
+    # study settings, map/boundary, analysis button and results.
+    st.set_page_config(page_title=f"Floodplain Land Use Change | FPLUC v{VERSION}",page_icon="🌊",layout="wide")
     st.title("Floodplain Land Use Change")
     st.markdown(DEVELOPER)
     st.caption(
@@ -250,16 +311,21 @@ def main():
     running = st.session_state.get("job") is not None
     project = sources.configured_ee_project()
 
+    # The sidebar collects parameters before any large data retrieval.
+    # Disabled controls protect an active job from accidental changes.
     with st.sidebar:
         st.header("Project settings")
         name = st.text_input("Study name","MyStudy",help=HELP["name"],disabled=running)
         input_mode = st.radio("Data source mode",["Online datasets","Local GeoTIFFs"],
                               help=HELP["mode"],disabled=running)
         local = input_mode == "Local GeoTIFFs"
+        # Local users may bring data already classified into seven groups.
+        # Online mode exposes only the supported remote providers.
         available = ["NLCD","USGS","ESA"] + (["Harmonized"] if local else [])
         source = st.selectbox("Land cover dataset / class scheme",available,
                               format_func=lambda s:SOURCE_LABELS[s],key=f"dataset_{local}",
                               help=HELP["source"],disabled=running)
+        # Date controls depend on the years supported by the selected dataset.
         lower,upper = SOURCES[source]
         start_default = 2000 if source=="Harmonized" else lower
         final_default = 2020 if source=="Harmonized" else (2022 if source=="NLCD" else upper)
@@ -270,6 +336,8 @@ def main():
         resolution = st.selectbox("Analysis grid resolution",GRID_RESOLUTIONS,
                                   format_func=lambda n:f"{n:,} m" + (" (recommended)" if n==250 else ""),
                                   help=HELP["resolution"],disabled=running)
+        # Any class difference is the default; the original numerical
+        # positive-difference rule remains selectable for method comparison.
         rule = st.radio("Change detection",
                         ["Any harmonized class change","Positive class difference only (legacy notebook rule)"],
                         help=HELP["rule"],disabled=running)
@@ -285,11 +353,14 @@ def main():
         st.warning("The online floodplain data service is not configured (EE-101). "
                    "Use local GeoTIFF mode or contact the app administrator.")
 
+    # A study boundary is a polygon outlining the area to be measured.
     st.subheader("1. Study boundary")
     boundary_type=st.radio("Choose how to define your study area",["Draw on the map","Upload a boundary"],
                            horizontal=True,help=HELP["boundary"],disabled=running)
     aoi=None
     if boundary_type=="Upload a boundary":
+        # Uploaded boundaries must contain enough geographic information
+        # to locate their polygons correctly on Earth.
         uploads=st.file_uploader("Study boundary file(s)",type=["zip","geojson","json","shp","shx","dbf","prj","cpg","fix","qix","sbn","sbx","xml"],
                                  accept_multiple_files=True,help=HELP["upload"],disabled=running)
         if uploads:
@@ -316,6 +387,8 @@ def main():
                     st.error(str(exc))
                 except Exception:
                     st.error("Global preview is unavailable. Use the selected-area preview instead.")
+        # Read map drawing events returned by the browser. The latest
+        # drawing is the chosen area; deleting all drawings clears it.
         map_state=st_folium(
             aoi_map(None if local else st.session_state.get("tile_url")),
             key="fpluc_draw_map",height=475,use_container_width=True,
@@ -339,6 +412,8 @@ def main():
             except Exception:
                 st.error("Invalid drawing. Draw a new rectangle or polygon.")
 
+    # Estimate grid dimensions before starting provider requests and
+    # reject invalid years or boundaries too large for shared cloud memory.
     valid=False
     if aoi is not None:
         west,south,east,north=aoi.total_bounds
@@ -353,6 +428,8 @@ def main():
             valid=False
             st.warning(str(exc))
 
+    # Local mode accepts three categorical rasters, not photographs or
+    # continuous surfaces. They are aligned later by analysis.py.
     local_files=None
     fp_upload=None
     if local:
@@ -372,15 +449,17 @@ def main():
                 local_files=[(u.name,u) for u in (fp_upload,a_upload,b_upload)]
 
     if aoi is not None:
-        identity=f"{hashlib.sha256(aoi.geometry.iloc[0].wkb).hexdigest()}:{resolution}:{local}"
+        # Make a unique identity for this boundary, resolution, version and
+        # source. A previous preview is hidden after the user changes these.
+        identity=f"{VERSION}:{hashlib.sha256(aoi.geometry.iloc[0].wkb).hexdigest()}:{resolution}:{local}"
         if local and fp_upload:
             identity+=":"+str(getattr(fp_upload,"file_id",fp_upload.name))+":"+str(fp_upload.size)
         if st.button("Preview selected floodplain",help=HELP["preview"],
                      disabled=running or (local and fp_upload is None) or (not local and not project)):
             try:
                 with st.spinner("Extracting selected-area floodplain preview…"):
-                    html,area=selected_preview(aoi,resolution,project,local,fp_upload)
-                st.session_state["selected_preview"]={"identity":identity,"html":html,"area":area}
+                    html,area,coverage,mask_valid=selected_preview(aoi,resolution,project,local,fp_upload)
+                st.session_state["selected_preview"]={"identity":identity,"html":html,"area":area,"coverage":coverage,"mask_valid":mask_valid}
             except (ValueError,sources.EarthEngineConnectionError,sources.FloodplainExtractionError,sources.SourceRetrievalError) as exc:
                 st.error(str(exc))
             except Exception:
@@ -389,8 +468,10 @@ def main():
         if preview and preview["identity"]==identity:
             with st.expander("Selected floodplain preview",expanded=True):
                 st.caption(f"Mapped floodplain area: {preview['area']:,.2f} km² at {resolution} m.")
+                show_floodplain_review(preview["coverage"],preview["mask_valid"])
                 render_map(preview["html"],height=420)
 
+    # The run button is enabled only when the required inputs are valid.
     st.subheader("2. Run analysis")
     st.caption("Cloud data retrieval may take several minutes. The elapsed-time display updates while the analysis runs.")
     if st.button("Run floodplain analysis",type="primary",help=HELP["run"],
@@ -400,6 +481,8 @@ def main():
         else:
             try:
                 payload=[(filename,upload.getvalue()) for filename,upload in local_files] if local else None
+                # Send a copy of the study settings to the background worker.
+                # This leaves the browser free to update the clock.
                 new_job=submit_job(aoi=aoi.copy(),source=source,start=int(start),end=int(end),resolution=resolution,
                                    project=project,study_name=name,increases_only=increases_only,
                                    local_files=payload,nlcd_method=method)
@@ -410,6 +493,7 @@ def main():
             except RuntimeError as exc:
                 st.error(str(exc))
 
+    # Display the running job or the completed result, never both.
     if st.session_state.get("job"):
         live_job_panel()
     else:
@@ -420,5 +504,6 @@ def main():
             display_results(result)
 
 
+# Run this interface when Streamlit starts app.py.
 if __name__=="__main__":
     main()
