@@ -1,4 +1,4 @@
-"""FPLUC v1.1.2: the application interface.
+"""FPLUC v1.1.3: the application interface.
 
 READ THIS FILE FIRST if you are unfamiliar with programming.
 Each Streamlit command beginning with st. draws something on the webpage:
@@ -15,6 +15,7 @@ Streamlit adaptation: Mohammad Shaito, PhD (https://sites.google.com/view/mohamm
 from __future__ import annotations
 
 # Standard Python tools for file identification, temporary storage and safe errors.
+import base64
 import hashlib
 import logging
 import re
@@ -22,6 +23,7 @@ import tempfile
 import traceback
 import zipfile
 from pathlib import Path
+from html import escape
 
 # Specialist libraries: Altair draws charts, GeoPandas works with geographic
 # boundaries, Streamlit builds the web page, and Folium makes interactive maps.
@@ -41,7 +43,19 @@ from visualization import aoi_map, make_preview_map
 # Keep technical messages in the server log. The public page shows only safe,
 # understandable errors. Attribution and help text are stored in one place.
 APP_LOG = logging.getLogger("fpluc.app")
-DEVELOPER = "Developed by **[Mohammad Shaito, PhD](https://sites.google.com/view/mohammad-shaito/)**"
+DEVELOPER = "Developed by [Mohammad Shaito, PhD](https://sites.google.com/view/mohammad-shaito/)"
+SOURCE_NOTEBOOK = "https://colab.research.google.com/drive/1vmIaUCkL66CoTv4rNRIWpJXYXp4TlAKd?usp=sharing"
+H2I_LAB = "https://www.adnanrajib.com/"
+CSE_DEPARTMENT = "https://www.uta.edu/academics/schools-colleges/engineering/academics/departments/cse"
+CIVIL_DEPARTMENT = "https://www.uta.edu/academics/schools-colleges/engineering/academics/departments/civil"
+CSE_LOGO = "cselogo_black_gray_blue_2007.webp"
+BRAND_DIR = Path(__file__).resolve().parent / "assets" / "branding"
+# Local branding artwork is separate from scientific processing. Keep logos
+# unchanged and omit missing files rather than fabricating a mark.
+BRAND_FILES = (
+    (CSE_LOGO, "UTA Department of Computer Science and Engineering", 220),
+    ("uta_civil_engineering.png", "UTA Department of Civil Engineering", 300),
+)
 SOURCE_LABELS = {
     "USGS":"USGS | modeled historical land cover (CONUS)",
     "NLCD":"Annual NLCD | land cover (CONUS)",
@@ -81,29 +95,134 @@ def format_elapsed(seconds):
     return f"{hours:02d}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
 
 
+def available_brand_assets(directory=BRAND_DIR):
+    """Only show approved artwork added intentionally to the project."""
+    from PIL import Image
+    assets = []
+    for filename, label, width in BRAND_FILES:
+        path = directory / filename
+        if path.is_file():
+            try:
+                with Image.open(path) as image:
+                    expected_format = {".png": "PNG", ".webp": "WEBP"}[path.suffix.lower()]
+                    if image.format != expected_format or image.width <= 0 or image.height <= 0:
+                        continue
+                    image.verify()
+            except (OSError, ValueError):
+                APP_LOG.warning("Skipping invalid optional branding asset: %s", filename)
+                continue
+            assets.append((path, label, width))
+    return assets
+
+
+def page_header():
+    # Shared HydroForecast v2 theme. Keep Streamlit's native toolbar spacing.
+    st.markdown(f"""
+<style>
+[data-testid="stAppViewContainer"] .main .block-container, [data-testid="stMainBlockContainer"] {{max-width:1400px}}
+[data-testid="stSidebar"] {{border-right:1px solid rgba(128,128,128,.18)}}
+.hero {{padding:1.25rem 1.45rem;background:linear-gradient(120deg,#132d44,#245a68);border-radius:13px;color:white;margin-bottom:1rem}}
+.hero h1 {{font-size:2.1rem;line-height:1.15;color:white;margin:0 0 .35rem;padding:0}}
+.hero p {{color:#dcf4f4;margin:0;font-size:1rem}}
+[data-testid="stMetric"] {{border:1px solid rgba(128,128,128,.23);padding:12px;border-radius:8px;min-width:0}}
+.mobile-help {{display:none}}
+@media(max-width:768px){{.mobile-help{{display:block;padding:.75rem 1rem;border:1px solid #b9cbd1;border-radius:.5rem;margin-bottom:.8rem}}.hero h1{{font-size:1.7rem}}}}
+</style>
+<div class="hero"><h1>FPLUC v{VERSION}</h1><p>Floodplain Land Use Change · Mapping and comparing land cover within floodplains</p></div>
+<div class="mobile-help" role="note">On a small screen, open the sidebar using the arrow at the top left for analysis settings.</div>
+""", unsafe_allow_html=True)
+    # Keep the two contributions distinct: CSE is the developer's academic
+    # background; H2I in Civil Engineering is the original research affiliation.
+    assets = {path.name:(path,label,width) for path,label,width in available_brand_assets()}
+    developer_col, research_col = st.columns(2, vertical_alignment="top")
+    with developer_col:
+        st.markdown(
+            "**Streamlit application · Software development**  \n"
+            f"{DEVELOPER} · Version {VERSION}  \n"
+            "PhD alumnus, Department of Computer Science and Engineering (CSE@UTA), "
+            "The University of Texas at Arlington."
+        )
+        if CSE_LOGO in assets:
+            path,label,width = assets[CSE_LOGO]
+            # Streamlit's native image has no link parameter. Embed only the
+            # known local, validated artwork in an ordinary accessible anchor.
+            encoded_logo = base64.b64encode(path.read_bytes()).decode("ascii")
+            st.markdown(
+                f'<a href="{escape(CSE_DEPARTMENT, quote=True)}" target="_blank" rel="noopener noreferrer" '
+                f'aria-label="{escape(label, quote=True)} website (opens in a new tab)" '
+                f'style="display:inline-block;background:white;max-width:100%;padding:6px 8px;border-radius:6px;">'
+                f'<img src="data:image/webp;base64,{encoded_logo}" alt="{escape(label, quote=True)}" '
+                f'width="{width}" style="max-width:100%;height:auto;display:block;"></a>',
+                unsafe_allow_html=True,
+            )
+            st.caption("CSE@UTA · Click the logo to visit the department website.")
+    with research_col:
+        st.markdown(
+            "**Original research tool**  \n"
+            "Qianjin Zheng & Adnan Rajib · Hydrology and Hydroinformatics Innovation (H2I) Lab  \n"
+            "Department of Civil Engineering, The University of Texas at Arlington  \n"
+            f"[Open original Google Colab notebook]({SOURCE_NOTEBOOK}) · [H2I Lab]({H2I_LAB})"
+        )
+        # Use the Civil Engineering department signature for the original
+        # research affiliation. Retain the lab's name and link in the text.
+        if "uta_civil_engineering.png" in assets:
+            path,label,width = assets["uta_civil_engineering.png"]
+            encoded_logo = base64.b64encode(path.read_bytes()).decode("ascii")
+            st.markdown(
+                f'<a href="{escape(CIVIL_DEPARTMENT, quote=True)}" target="_blank" rel="noopener noreferrer" '
+                f'aria-label="{escape(label, quote=True)} website (opens in a new tab)" '
+                f'style="display:inline-block;background:white;max-width:100%;padding:6px 8px;border-radius:6px;">'
+                f'<img src="data:image/png;base64,{encoded_logo}" alt="{escape(label, quote=True)}" '
+                f'width="{width}" style="max-width:100%;height:auto;display:block;"></a>',
+                unsafe_allow_html=True,
+            )
+            st.caption("Civil Engineering · Click the logo to visit the department website.")
+    st.caption("Academic background and original research affiliations are credited; this Streamlit adaptation is not presented as an official UTA product.")
+
+
 def about_panel():
     # A collapsed dropdown keeps the main workflow uncluttered while making
     # authorship, references, methodology and limitations easy to find.
-    with st.expander(f"About FPLUC v{VERSION}", expanded=False):
+    with st.expander("ℹ️ About and how to use FPLUC", expanded=False):
+        st.markdown("### About FPLUC")
         st.markdown(
             "Floodplain Land Use Change (FPLUC) detects differences between two categorical "
             "land cover maps within mapped floodplains. It is intended for exploratory "
             "geospatial and environmental research."
         )
-        st.markdown(DEVELOPER)
+        st.markdown(DEVELOPER + " · PhD alumnus, Department of Computer Science and Engineering, The University of Texas at Arlington.")
         st.markdown(
             "**Original Python-based tool:** Qianjin Zheng and Adnan Rajib, "
-            "Hydrology and Hydroinformatics Innovation (H2I) Lab, University of Texas at Arlington."
+            "Hydrology and Hydroinformatics Innovation (H2I) Lab, Department of Civil Engineering, "
+            f"The University of Texas at Arlington. [Open original Google Colab notebook]({SOURCE_NOTEBOOK})."
         )
         st.markdown("""
-**Data and references**
+### How to use FPLUC
+
+1. In the sidebar, choose **Online datasets** or **Local GeoTIFFs**, a land-cover source, initial and final years, grid resolution and change-detection rule.
+2. Search for a location and draw a polygon or rectangle on the map, or upload a complete polygon boundary (GeoJSON or shapefile).
+3. If using local mode, upload a binary floodplain raster and two categorical land-cover GeoTIFFs.
+4. Preview the selected floodplain, review its coverage, then select **Run floodplain analysis**.
+5. Review the results, switch between map layers, inspect class areas and transition matrices, and download the GIS results ZIP.
+
+Visitors do not need to sign in to Google Earth Engine. The app's owner manages online credentials; local mode also works without cloud credentials.
+
+### Improvements over the original notebook
+
+- Browser-based workflow with geographic boundary drawing/upload and optional local rasters.
+- Secure server-side data access, official GFPLAIN retrieval, and cropped Annual NLCD requests.
+- Flexible equal-area analysis grids, valid matched-coverage comparisons, optional legacy change rule, and complete transition matrices.
+- Live progress, elapsed time, cancellation, interactive map layers and reproducible GIS exports.
+- v1.1.2 corrected display transparency so the preview and HTML maps match the mapped floodplain. v1.1.3 applies the shared HydroForecast visual theme, with no scientific method changes.
+
+### Data and references
 - [GFPLAIN250m, Nardi et al. (2019)](https://doi.org/10.1038/sdata.2018.309) and [official Earth Engine catalog](https://developers.google.com/earth-engine/datasets/catalog/IAHS_GFPLAIN250_v0).
 - [USGS modeled historical land cover](https://doi.org/10.5066/F7KK99RR) and [land cover projections](https://doi.org/10.5066/P95AK9HP).
 - [Annual NLCD Collection 1.2](https://www.usgs.gov/centers/eros/news/annual-nlcd-collection-12-now-available) and [MRLC WCS data services](https://www.mrlc.gov/data-services-page).
 - [ESA / C3S Copernicus satellite land cover](https://cds.climate.copernicus.eu/datasets/satellite-land-cover).
 - [Earth Engine PixelGrid](https://developers.google.com/earth-engine/reference/rest/v1/PixelGrid).
 
-**v1.1.2 update:** Map previews and the exported HTML map preserve transparent background cells during reprojection. The scientific calculations, source data and GeoTIFFs are unchanged.
+**Display-only release:** v1.1.3 preserves the v1.1.2 transparent map rendering, scientific calculations, source data and GeoTIFFs.
 
 **Method:** Online floodplain extraction uses the official IAHS/GFPLAIN250/v0 valid-data mask. Harmonize source codes into seven groups; align categorical grids by nearest neighbor in EPSG:6933; detect differences only in cells with valid classes at both dates. Area is computed from cell size. The matrix uses comparable coverage, not the full boundary.
 
@@ -302,13 +421,9 @@ def display_results(result):
 def main():
     # The main function constructs the page in reading order: title,
     # study settings, map/boundary, analysis button and results.
-    st.set_page_config(page_title=f"Floodplain Land Use Change | FPLUC v{VERSION}",page_icon="🌊",layout="wide")
-    st.title("Floodplain Land Use Change")
-    st.markdown(DEVELOPER)
-    st.caption(
-        f"FPLUC v{VERSION} • Adapted from the original tool by Qianjin Zheng and Adnan Rajib, "
-        "Hydrology and Hydroinformatics Innovation (H2I) Lab, University of Texas at Arlington."
-    )
+    st.set_page_config(page_title=f"FPLUC v{VERSION} | Floodplain Land Use Change",
+                       page_icon="🌊", layout="wide", initial_sidebar_state="expanded")
+    page_header()
     about_panel()
     running = st.session_state.get("job") is not None
     project = sources.configured_ee_project()
@@ -316,7 +431,7 @@ def main():
     # The sidebar collects parameters before any large data retrieval.
     # Disabled controls protect an active job from accidental changes.
     with st.sidebar:
-        st.header("Project settings")
+        st.header("Floodplain analysis settings")
         name = st.text_input("Study name","MyStudy",help=HELP["name"],disabled=running)
         input_mode = st.radio("Data source mode",["Online datasets","Local GeoTIFFs"],
                               help=HELP["mode"],disabled=running)
@@ -504,6 +619,8 @@ def main():
         result=st.session_state.get("analysis_result")
         if result:
             display_results(result)
+
+    st.caption(f"FPLUC v{VERSION} | Research and educational software")
 
 
 # Run this interface when Streamlit starts app.py.

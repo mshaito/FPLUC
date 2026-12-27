@@ -1,19 +1,27 @@
-# Floodplain Land Use Change (FPLUC) v1.1.2
+# Floodplain Land Use Change (FPLUC) v1.1.3
 
 An interactive Streamlit adaptation of *Detection of Floodplain Land Use Change Using Web-based Python Programming*, originally developed by Qianjin Zheng and Adnan Rajib, Hydrology and Hydroinformatics Innovation (H2I) Lab, University of Texas at Arlington.
 
 **Streamlit adaptation developed by [Mohammad Shaito, PhD](https://sites.google.com/view/mohammad-shaito/).**
 
-Live app: [Floodplain Land Use Change](https://fplucv1.streamlit.app/). This package is the v1.1.2 display-only update; the live URL changes only when you deploy it.
+Live app: [Floodplain Land Use Change](https://fplucv1.streamlit.app/). This package is the v1.1.3 display-only update; the live app changes only when you deploy it.
 
-## What changed in v1.1.2 (map display correction)
+## What changed in v1.1.3 (shared HydroForecast visual design)
+
+- Adopt the same navy-to-teal header, teal control accent, light blue-gray sidebar, text color, page width, metric cards and mobile sidebar hint as [HydroForecast v2.0](https://hydroforecastv2.streamlit.app/).
+- Separate Streamlit development credit (Mohammad Shaito, PhD alumnus of CSE@UTA) from the original H2I Lab research attribution (Civil Engineering, UTA); link directly to the original Google Colab notebook in the header and About panel.
+- Consolidate the workflow, scientific methodology, limitations and prior improvements in an About and how to use FPLUC panel.
+- Show the developer-supplied, clickable CSE@UTA logo under the developer's academic background and the clickable Civil Engineering department signature under the original H2I research credit. Both logos open their official UTA department websites in a new tab. H2I remains credited by name and link; no separate lab logo is used. See [assets/branding/README.md](assets/branding/README.md) for sources, permissions and filenames.
+- Preserve all source, authentication, scientific algorithms, analysis grid, class definitions, visualization layers, GeoTIFFs and export schemas. Only the release identifier changes in the exported provenance.
+
+## Previous v1.1.2 (map display correction)
 
 - Fix a display-only reprojection error that painted some transparent, non-floodplain cells as mapped floodplain or other nonzero land-cover/change categories. All category codes, including zero, now survive nearest-neighbor display reprojection without being confused with missing source coverage.
 - Apply the correction consistently to the selected-area floodplain preview, all four result map layers and the exported HTML map. Preserve the independent boundary outline and mutually exclusive radio-button controls.
 - Scientific grid alignment, Earth Engine authentication and retrieval, source class mappings, comparable-cell logic, area calculations, transition statistics and GeoTIFF export are unchanged. The version number in the header and exported provenance is now 1.1.2.
 - Regression test checks exact rendered PNG pixels against independent coordinate-to-source-cell sampling, including interior background, empty floodplain and missing comparable cells.
 
-The v1.1.1 live Fort Worth test (December 27, 2026, Annual NLCD 1985 to 2022, 250 m) reported 147 mapped floodplain cells, 142 unchanged cells and 5 changed cells (9.1875 km² mapped and 0.3125 km² changed; 3.40% of comparable area). The export was correct, but the map overstated the mapped area. The v1.1.2 fix is verified offline using the downloaded raster and its study boundary; redeploy to verify the new live preview.
+The v1.1.1 live Fort Worth test (December 27, 2026, Annual NLCD 1985 to 2022, 250 m) reported 147 mapped floodplain cells, 142 unchanged cells and 5 changed cells (9.1875 km² mapped and 0.3125 km² changed; 3.40% of comparable area). The export was correct, but the map overstated the mapped area. The deployed v1.1.2 test on the identical boundary reported the same scientific results. Its four HTML overlays matched the independently sampled raster mask at every display pixel, and all four GeoTIFFs, vector outputs, class comparison and transition CSVs were byte-for-byte identical to v1.1.1.
 
 ## Previous v1.1.1 improvements
 
@@ -57,9 +65,9 @@ Local raster mode does not require Earth Engine or Copernicus credentials.
 1. Extract this ZIP. Upload its **contents**, not the containing folder, to the existing GitHub repository root. Replace the previous app, README and requirements files; include every new Python module and the .streamlit configuration. Do not upload private credentials.
 2. Keep the existing Streamlit deployment, main branch and entry point `app.py`. Use Python 3.11 or 3.12. Streamlit Community Cloud detects the changed requirements.
 3. Keep the existing working secrets in the Streamlit Cloud advanced settings. No reason to regenerate a working Earth Engine key for this upgrade. If configuring a new deployment, use the names below; do not commit the real secrets file.
-4. Reboot the app if necessary. Confirm the new header says FPLUC v1.1.2. A first cold start may take time while the dependencies install.
+4. Reboot the app if necessary. Confirm the new navy/teal header says FPLUC v1.1.3. A first cold start may take time while the dependencies install.
 5. Smoke-test a larger Dallas-area polygon around the Trinity River corridor and adjacent upland areas. Select Annual NLCD, 1985 and 2022, 250 m, and the cropped WCS option. Preview the selected floodplain, check the mapped percentage and its spatial pattern, then run the analysis. Check the four result tabs and downloaded ZIP. Also try a smaller upland-only area in preview mode. A zero result is permitted but does not demonstrate zero flood risk. Use an independent authoritative map (e.g. [FEMA Flood Map Service Center](https://msc.fema.gov/)) for comparison in the US. FEMA's regulatory and GFPLAIN's geomorphological methods differ, so expect differences.
-6. This patch does not change the official floodplain asset or authentication. The prior live v1.1.1 Fort Worth extraction succeeded with authenticated equal-area WKT. After deploying v1.1.2, repeat the small mixed-coverage case and compare the map with the GeoTIFF before research use.
+6. This patch does not change the official floodplain asset or authentication. The prior live v1.1.2 Fort Worth extraction succeeded with authenticated equal-area WKT. After deploying v1.1.3, repeat the small mixed-coverage case and compare the map with the GeoTIFF before research use.
 
 For local online mode, copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` and replace placeholders privately:
 
@@ -124,11 +132,11 @@ The analysis is capped at 2,000,000 target cells, maximum dimension 9,900; the W
 python -m unittest discover -s tests -v
 ```
 
-Eleven included offline tests cover alignment including internal masks and nodata, reclassification, all 49 class transitions and both change rules, grid resolutions, a mock Earth Engine projection fallback, a local end-to-end background job and GIS ZIP, Streamlit UI smoke testing, a simulated official zero-valued masked floodplain image, a wider synthetic mixed/empty floodplain, generated map controls/PNG transparency, and exact category/alpha pixel equivalence to independent nearest-cell sampling. Live MRLC WCS downloads were tested for 1985, 2022 and 2025 during v1.1 development; its retrieval pathway remains unchanged. The deployed v1.1.1 app successfully extracted the official IAHS image with authenticated equal-area WKT and completed the Fort Worth NLCD comparison. v1.1.2 has not yet been deployed. The nationwide archive, original USGS lookup and CDS were not verified live. Verify these with owner credentials and actual source data after deployment. Testing does not establish the scientific accuracy of source products.
+The included offline tests cover alignment including internal masks and nodata, reclassification, all 49 class transitions and both change rules, grid resolutions, a mock Earth Engine projection fallback, a local end-to-end background job and GIS ZIP, Streamlit UI smoke testing, a simulated official zero-valued masked floodplain image, a wider synthetic mixed/empty floodplain, generated map controls/PNG transparency, and exact category/alpha pixel equivalence to independent nearest-cell sampling. Live MRLC WCS downloads were tested for 1985, 2022 and 2025 during v1.1 development; its retrieval pathway remains unchanged. The deployed v1.1.1 and v1.1.2 apps successfully extracted the official IAHS image with authenticated equal-area WKT and completed the same Fort Worth NLCD comparison. v1.1.3 is a display-only package for deployment; its online data access has not been retested on the public site. The nationwide archive, original USGS lookup and CDS were not verified live. Verify these with owner credentials and actual source data after deployment. Testing does not establish the scientific accuracy of source products.
 
 ## References and official resources
 
-- [Original H2I Floodplain Land Use Change notebook](https://tinyurl.com/CT-FPLU-change)
+- [Original H2I Floodplain Land Use Change notebook](https://colab.research.google.com/drive/1vmIaUCkL66CoTv4rNRIWpJXYXp4TlAKd?usp=sharing)
 - Nardi et al. (2019), [GFPLAIN250m](https://doi.org/10.1038/sdata.2018.309); [official Earth Engine catalog](https://developers.google.com/earth-engine/datasets/catalog/IAHS_GFPLAIN250_v0)
 - [USGS historical land cover](https://doi.org/10.5066/F7KK99RR)
 - [Annual NLCD Collection 1.2](https://www.usgs.gov/centers/eros/news/annual-nlcd-collection-12-now-available); [MRLC data services](https://www.mrlc.gov/data-services-page)

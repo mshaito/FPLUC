@@ -329,12 +329,56 @@ class TestFPLUC(unittest.TestCase):
             np.testing.assert_array_equal(actual, original)
 
 # A smoke test starts the interface and checks essential controls/results.
+    def test_optional_brand_assets(self):
+        from app import available_brand_assets
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            self.assertEqual(available_brand_assets(directory), [])
+            (directory / "uta_civil_engineering.png").write_bytes(b"not a PNG")
+            Image.new("RGB", (20,5), "white").save(directory / "cselogo_black_gray_blue_2007.webp")
+            assets = available_brand_assets(directory)
+            self.assertEqual([item[0].name for item in assets], ["cselogo_black_gray_blue_2007.webp"])
+            Image.new("RGB", (20,5), "white").save(directory / "uta_civil_engineering.png")
+            self.assertEqual(len(available_brand_assets(directory)), 2)
+            # Do not show a stale optional H2I logo even if it exists.
+            Image.new("RGB", (10,5), "white").save(directory / "h2i_lab.png")
+            self.assertEqual(len(available_brand_assets(directory)), 2)
+
     def test_streamlit_smoke(self):
         from streamlit.testing.v1 import AppTest
         a=AppTest.from_file(str(Path(__file__).resolve().parents[1]/"app.py")).run(timeout=30)
         self.assertFalse(a.exception)
         self.assertTrue(any("Mohammad Shaito, PhD" in el.value for el in a.markdown))
-        self.assertTrue(any(exp.label.startswith("About FPLUC") for exp in a.expander))
+        self.assertTrue(any("About and how to use FPLUC" in exp.label for exp in a.expander))
+        self.assertTrue(any("linear-gradient(120deg,#132d44,#245a68)" in el.value for el in a.markdown))
+        self.assertTrue(any("Original research tool" in el.value and "Department of Civil Engineering" in el.value for el in a.markdown))
+        self.assertTrue(any("PhD alumnus" in el.value and "CSE@UTA" in el.value for el in a.markdown))
+        self.assertTrue(any("Open original Google Colab notebook" in el.value and "1vmIaUCkL66CoTv4rNRIWpJXYXp4TlAKd" in el.value for el in a.markdown))
+        self.assertTrue(any("CSE@UTA" in el.value for el in a.markdown))
+        from app import CSE_DEPARTMENT, CSE_LOGO, CIVIL_DEPARTMENT, BRAND_DIR
+        from html.parser import HTMLParser
+        import base64
+        logo_markup = next(el.value for el in a.markdown if "data:image/webp;base64," in el.value)
+        class LogoParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.tags = {}
+            def handle_starttag(self, tag, attrs):
+                self.tags[tag] = dict(attrs)
+        parser = LogoParser()
+        parser.feed(logo_markup)
+        self.assertEqual(parser.tags["a"]["href"], CSE_DEPARTMENT)
+        self.assertEqual(parser.tags["a"]["target"], "_blank")
+        self.assertEqual(parser.tags["img"]["alt"], "UTA Department of Computer Science and Engineering")
+        self.assertEqual(base64.b64decode(parser.tags["img"]["src"].split(",", 1)[1]), (BRAND_DIR / CSE_LOGO).read_bytes())
+        ce_markup = next(el.value for el in a.markdown if "data:image/png;base64," in el.value)
+        ce_parser = LogoParser()
+        ce_parser.feed(ce_markup)
+        self.assertEqual(ce_parser.tags["a"]["href"], CIVIL_DEPARTMENT)
+        self.assertEqual(ce_parser.tags["a"]["target"], "_blank")
+        self.assertEqual(ce_parser.tags["img"]["alt"], "UTA Department of Civil Engineering")
+        self.assertEqual(base64.b64decode(ce_parser.tags["img"]["src"].split(",", 1)[1]), (BRAND_DIR / "uta_civil_engineering.png").read_bytes())
+        self.assertEqual(len(a.get("image")), 0)
         next(r for r in a.radio if r.label=="Data source mode").set_value("Local GeoTIFFs")
         a.run(timeout=30)
         self.assertFalse(a.exception)

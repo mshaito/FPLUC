@@ -1,4 +1,4 @@
-# Reading the FPLUC v1.1.2 code without a computer science background
+# Reading the FPLUC v1.1.3 code without a computer science background
 
 **Streamlit adaptation developed by [Mohammad Shaito, PhD](https://sites.google.com/view/mohammad-shaito/).** Original Python tool: Qianjin Zheng and Adnan Rajib, H2I Lab, University of Texas at Arlington.
 
@@ -55,7 +55,7 @@ Missing land cover does not count as unchanged. A high mapped floodplain percent
 
 ## Deployment validation
 
-After updating the existing FPLUC repository and opening the app at [fplucv1.streamlit.app](https://fplucv1.streamlit.app/), check that About shows v1.1.2. Preview a wide study area including both the Trinity River corridor in Dallas and surrounding uplands, then preview a smaller upland-only area. Review the geographic pattern and mapped percentages. If the preview shows all cells mapped, compare the result with the official GFPLAIN source and an independent dataset. The app's new notice helps flag whole-area coverage but cannot decide whether it is correct.
+After updating the existing FPLUC repository and opening the app at [fplucv1.streamlit.app](https://fplucv1.streamlit.app/), check that the header shows v1.1.3. Preview a wide study area including both the Trinity River corridor in Dallas and surrounding uplands, then preview a smaller upland-only area. Review the geographic pattern and mapped percentages. If the preview shows all cells mapped, compare the result with the official GFPLAIN source and an independent dataset. The app's new notice helps flag whole-area coverage but cannot decide whether it is correct.
 
 Independently review the study against the [FEMA Flood Map Service Center](https://msc.fema.gov/) as a contextual reference in the US. GFPLAIN is geomorphological, while FEMA maps are regulatory flood hazard information; they need not coincide. A formal scientific validation would require a defined, appropriate reference dataset, harmonized scale/definitions and quantitative accuracy assessment.
 
