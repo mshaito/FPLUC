@@ -106,13 +106,24 @@ def _add_raster(m, data, grid, display, colors, name, show=False, *, aoi=None, c
     transform, width, height, bounds = display
     # Align the original categorical data to the preview grid. Nearest
     # neighbor picks existing categories rather than interpolating new ones.
-    destination = np.zeros((height,width), dtype=np.uint8)
+    # Code 0 is a real display category (transparent background). Passing
+    # it as destination nodata with an implicit source nodata can make GDAL
+    # treat source zeros as missing, filling them with adjacent nonzero
+    # classes. That paints non-floodplain cells blue or makes them look
+    # comparable. Encode every original category 0..255 as 1..256, so 0
+    # is reserved only for pixels with no source coverage during the warp.
+    # The temporary uint16 arrays belong to the display path exclusively.
+    encoded_source = data.astype(np.uint16) + 1
+    encoded_destination = np.zeros((height,width), dtype=np.uint16)
     reproject(
-        data.astype(np.uint8,copy=False), destination,
-        src_transform=grid["transform"],src_crs=grid["crs"],src_nodata=None,
+        encoded_source, encoded_destination,
+        src_transform=grid["transform"],src_crs=grid["crs"],src_nodata=0,
         dst_transform=transform,dst_crs="EPSG:3857",dst_nodata=0,
         resampling=Resampling.nearest,
     )
+    # Decode source categories exactly, leaving uncovered pixels and
+    # original category zero transparent. Never mutate analysis arrays.
+    destination = (np.maximum(encoded_destination, 1) - 1).astype(np.uint8)
     # Scientific statistics use cell-center counting. For the browser only,
     # clip painted colors at the exact study boundary as closely as the
     # display grid allows. Outside pixels use transparent RGBA color 0.

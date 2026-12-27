@@ -1,4 +1,4 @@
-"""FPLUC v1.1.1: the application interface.
+"""FPLUC v1.1.2: the application interface.
 
 READ THIS FILE FIRST if you are unfamiliar with programming.
 Each Streamlit command beginning with st. draws something on the webpage:
@@ -102,6 +102,8 @@ def about_panel():
 - [Annual NLCD Collection 1.2](https://www.usgs.gov/centers/eros/news/annual-nlcd-collection-12-now-available) and [MRLC WCS data services](https://www.mrlc.gov/data-services-page).
 - [ESA / C3S Copernicus satellite land cover](https://cds.climate.copernicus.eu/datasets/satellite-land-cover).
 - [Earth Engine PixelGrid](https://developers.google.com/earth-engine/reference/rest/v1/PixelGrid).
+
+**v1.1.2 update:** Map previews and the exported HTML map preserve transparent background cells during reprojection. The scientific calculations, source data and GeoTIFFs are unchanged.
 
 **Method:** Online floodplain extraction uses the official IAHS/GFPLAIN250/v0 valid-data mask. Harmonize source codes into seven groups; align categorical grids by nearest neighbor in EPSG:6933; detect differences only in cells with valid classes at both dates. Area is computed from cell size. The matrix uses comparable coverage, not the full boundary.
 

@@ -19,17 +19,20 @@ import geopandas as gpd
 import numpy as np
 import rasterio
 from rasterio.io import MemoryFile
-from shapely.geometry import box
+from shapely.geometry import box, mapping
+from pyproj import Transformer
+from rasterio.features import geometry_mask
 
 import sources
 from analysis import (
     normalized_aoi, validate_selection, build_grid, inside_mask, change_map,
     class_statistics, area_stats, cell_area_km2, _aligned_values, reclassify, floodplain_coverage,
 )
-from config import CLASS_NAMES, RECLASS, GRID_RESOLUTIONS
+from config import CLASS_NAMES, RECLASS, GRID_RESOLUTIONS, NODATA_CHANGE
 from processing import run_analysis
 from jobs import submit_job
-from visualization import aoi_map, make_result_map, _display_grid, _add_raster, FLOOD_COLOR, _base_map
+from visualization import (aoi_map, make_result_map, make_preview_map, _display_grid, _add_raster,
+                           FLOOD_COLOR, CLASS_COLORS, CHANGE_COLORS, palette_rgba, _base_map)
 from PIL import Image
 
 
@@ -254,6 +257,76 @@ class TestFPLUC(unittest.TestCase):
         alpha=np.asarray(Image.open(io.BytesIO(png)))[:,:,3]
         self.assertTrue((alpha==0).any())
         self.assertTrue((alpha>0).any())
+
+    def test_display_preserves_zero_and_all_categories(self):
+        """Verify exact PNG pixels against independent source-center sampling.
+
+        Transparent pixels outside the boundary alone do NOT prove that
+        interior non-floodplain pixels are transparent. The v1.1.1 warp
+        filled internal zeros, so use a mixed floodplain, an internal gap,
+        valid land-cover classes, change and missing data in the same test.
+        """
+        aoi = study()
+        grid = build_grid(aoi, 250)
+        inside = inside_mask(aoi, grid)
+        rows, cols = np.indices(inside.shape)
+        # An irregular strip and disjoint patch include background cells
+        # entirely surrounded by nonzero categories.
+        f = (inside & (((cols >= 2) & (cols < grid["width"]//2+2)) |
+                       ((rows >= 3) & (rows < 6) & (cols > grid["width"]//2+2)))).astype("uint8")
+        f[4:6, 3:5] = 0
+        a = np.where(f == 1, ((rows + cols) % 7) + 1, 0).astype("uint8")
+        b = np.where(f == 1, ((rows + cols + (cols % 2)) % 7) + 1, 0).astype("uint8")
+        idx = np.flatnonzero(f == 1)
+        b.flat[idx[0]] = 0  # Missing final classification in mapped floodplain.
+        c, valid = change_map(a, b, f)
+        arrays_before = [x.copy() for x in (f, a, b, c)]
+
+        transform, width, height, _ = _display_grid(grid)
+        # Compute each preview pixel center with a separate inverse
+        # coordinate transform, not with GDAL's reproject mask semantics.
+        rr, cc = np.indices((height, width), dtype=float)
+        x = transform.c + (cc + .5) * transform.a
+        y = transform.f + (rr + .5) * transform.e
+        sx, sy = Transformer.from_crs("EPSG:3857", grid["crs"], always_xy=True).transform(x, y)
+        source_col, source_row = (~grid["transform"]) * (sx, sy)
+        sr, sc = np.floor(source_row).astype(int), np.floor(source_col).astype(int)
+        display_inside = geometry_mask([mapping(aoi.to_crs(3857).geometry.iloc[0])],
+                                       out_shape=(height, width), transform=transform, invert=True)
+        sample = ((sr >= 0) & (sc >= 0) & (sr < f.shape[0]) &
+                  (sc < f.shape[1]) & display_inside)
+
+        def expected_rgba(data, colors):
+            expected = np.zeros((height, width), dtype="uint8")
+            expected[sample] = data[sr[sample], sc[sample]]
+            return palette_rgba(colors)[expected]
+
+        def overlays(html):
+            return [np.asarray(Image.open(io.BytesIO(base64.b64decode(encoded))).convert("RGBA"))
+                    for encoded in re.findall(r"data:image/png;base64,([A-Za-z0-9+/=]+)", html)]
+
+        expected_flood = expected_rgba(f, {1:FLOOD_COLOR})
+        self.assertTrue(((expected_flood[:, :, 3] == 0) & display_inside).any())
+        self.assertTrue((expected_flood[:, :, 3] > 0).any())
+        preview = overlays(make_preview_map(aoi, f, grid))
+        self.assertEqual(len(preview), 1)
+        np.testing.assert_array_equal(preview[0], expected_flood)
+        empty_preview = overlays(make_preview_map(aoi, np.zeros_like(f), grid))[0]
+        self.assertFalse(empty_preview[:, :, 3].any())
+
+        change_display = np.zeros_like(f)
+        change_display[c == 1] = 1
+        change_display[c == 2] = 2
+        change_display[(f == 1) & (c == NODATA_CHANGE)] = 3
+        results = overlays(make_result_map(aoi, f, a, b, c, grid,
+                           area_stats(f, c, valid, grid), 1985, 2022, False))
+        expected = [expected_rgba(change_display, CHANGE_COLORS), expected_flood,
+                    expected_rgba(a, CLASS_COLORS), expected_rgba(b, CLASS_COLORS)]
+        self.assertEqual(len(results), 4)
+        for actual, reference in zip(results, expected):
+            np.testing.assert_array_equal(actual, reference)
+        for actual, original in zip((f, a, b, c), arrays_before):
+            np.testing.assert_array_equal(actual, original)
 
 # A smoke test starts the interface and checks essential controls/results.
     def test_streamlit_smoke(self):

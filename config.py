@@ -27,7 +27,7 @@ GRID_RESOLUTIONS = (250, 300, 500, 1000)
 # Shared Streamlit resources are finite, so cap input and grid sizes.
 MAX_ANALYSIS_CELLS = 2_000_000
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 # Use an explicit missing/outside value distinct from the two change codes.
 NODATA_CHANGE = 255
 

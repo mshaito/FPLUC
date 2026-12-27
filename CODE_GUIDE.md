@@ -1,4 +1,4 @@
-# Reading the FPLUC v1.1.1 code without a computer science background
+# Reading the FPLUC v1.1.2 code without a computer science background
 
 **Streamlit adaptation developed by [Mohammad Shaito, PhD](https://sites.google.com/view/mohammad-shaito/).** Original Python tool: Qianjin Zheng and Adnan Rajib, H2I Lab, University of Texas at Arlington.
 
@@ -26,7 +26,7 @@ The application follows the same basic research workflow as a conventional GIS a
 4. Obtain the initial and final categorical land cover products. MRLC's WCS mode retrieves a smaller native 30 m crop, not a colored basemap picture. Nearest-neighbor resampling aligns categorical data so class labels are not averaged.
 5. Use the original class lookup tables to classify the products into seven categories. Compare a cell only if it is in mapped floodplain and both dates have a recognized class. A change between two classes is counted irrespective of code direction by default. The optional legacy positive-difference rule does not indicate severity.
 6. Count whole cells and multiply by their area. Use the 7-by-7 transition matrix to count each initial/final category pairing. Row sums report the initial area and column sums report the final area; diagonal cells represent unchanged classes.
-7. Draw the selected analytical layer and export reproducible data. The browser colors and display clipping are for visualization only. Use the GeoTIFF and CSV for measurements.
+7. Draw the selected analytical layer and export reproducible data. The browser colors and display clipping are for visualization only. v1.1.2 temporarily shifts the display category codes before reprojection so real zero-valued background cells remain transparent; the original analysis arrays stay unchanged. Use the GeoTIFF and CSV for measurements.
 
 ## Four related percentages
 
@@ -55,7 +55,7 @@ Missing land cover does not count as unchanged. A high mapped floodplain percent
 
 ## Deployment validation
 
-After updating the existing FPLUC repository and opening the app at [fplucv1.streamlit.app](https://fplucv1.streamlit.app/), check the version in About. Preview a wide study area including both the Trinity River corridor in Dallas and surrounding uplands, then preview a smaller upland-only area. Review the geographic pattern and mapped percentages. If the preview shows all cells mapped, compare the result with the official GFPLAIN source and an independent dataset. The app's new notice helps flag whole-area coverage but cannot decide whether it is correct.
+After updating the existing FPLUC repository and opening the app at [fplucv1.streamlit.app](https://fplucv1.streamlit.app/), check that About shows v1.1.2. Preview a wide study area including both the Trinity River corridor in Dallas and surrounding uplands, then preview a smaller upland-only area. Review the geographic pattern and mapped percentages. If the preview shows all cells mapped, compare the result with the official GFPLAIN source and an independent dataset. The app's new notice helps flag whole-area coverage but cannot decide whether it is correct.
 
 Independently review the study against the [FEMA Flood Map Service Center](https://msc.fema.gov/) as a contextual reference in the US. GFPLAIN is geomorphological, while FEMA maps are regulatory flood hazard information; they need not coincide. A formal scientific validation would require a defined, appropriate reference dataset, harmonized scale/definitions and quantitative accuracy assessment.
 

@@ -1,15 +1,24 @@
-# Floodplain Land Use Change (FPLUC) v1.1.1
+# Floodplain Land Use Change (FPLUC) v1.1.2
 
 An interactive Streamlit adaptation of *Detection of Floodplain Land Use Change Using Web-based Python Programming*, originally developed by Qianjin Zheng and Adnan Rajib, Hydrology and Hydroinformatics Innovation (H2I) Lab, University of Texas at Arlington.
 
 **Streamlit adaptation developed by [Mohammad Shaito, PhD](https://sites.google.com/view/mohammad-shaito/).**
 
-Live app: [Floodplain Land Use Change](https://fplucv1.streamlit.app/). This package is the v1.1.1 update; the live URL changes only when you deploy it.
+Live app: [Floodplain Land Use Change](https://fplucv1.streamlit.app/). This package is the v1.1.2 display-only update; the live URL changes only when you deploy it.
 
-## What changed in v1.1.1
+## What changed in v1.1.2 (map display correction)
+
+- Fix a display-only reprojection error that painted some transparent, non-floodplain cells as mapped floodplain or other nonzero land-cover/change categories. All category codes, including zero, now survive nearest-neighbor display reprojection without being confused with missing source coverage.
+- Apply the correction consistently to the selected-area floodplain preview, all four result map layers and the exported HTML map. Preserve the independent boundary outline and mutually exclusive radio-button controls.
+- Scientific grid alignment, Earth Engine authentication and retrieval, source class mappings, comparable-cell logic, area calculations, transition statistics and GeoTIFF export are unchanged. The version number in the header and exported provenance is now 1.1.2.
+- Regression test checks exact rendered PNG pixels against independent coordinate-to-source-cell sampling, including interior background, empty floodplain and missing comparable cells.
+
+The v1.1.1 live Fort Worth test (December 27, 2026, Annual NLCD 1985 to 2022, 250 m) reported 147 mapped floodplain cells, 142 unchanged cells and 5 changed cells (9.1875 km² mapped and 0.3125 km² changed; 3.40% of comparable area). The export was correct, but the map overstated the mapped area. The v1.1.2 fix is verified offline using the downloaded raster and its study boundary; redeploy to verify the new live preview.
+
+## Previous v1.1.1 improvements
 
 - Only detected change opens on the result map. Native Leaflet radio controls switch among detected change, floodplain, initial land cover and final land cover without overlapping them. Basemap and study boundary remain independently selectable.
-- Display pixels are clipped to the study boundary and background is transparent. The full scientific raster and its pixel-center area calculations are unchanged by this display adjustment.
+- Display pixels are clipped to the study boundary; v1.1.2 corrects the remaining internal-background transparency defect. The scientific raster and cell-center calculations are unchanged.
 - Online floodplain retrieval uses the documented official Earth Engine image, IAHS/GFPLAIN250/v0, instead of the community mosaic. Only valid zero-valued pixels are mapped to 1, before any masked areas are filled with 0. The same expression drives optional global tiles and selected-area extraction. No silent fallback to the previous asset.
 - Show study-grid area, mapped-cell count and floodplain percentage in preview, results and metadata. A review notice appears at 90% or higher, not an error and not a scientific cutoff. A zero result is permitted in preview, but the change analysis halts if there is no mapped floodplain.
 - All eight Python modules and the test file include expanded plain-language comments and reading guidance. See [CODE_GUIDE.md](CODE_GUIDE.md).
@@ -48,9 +57,9 @@ Local raster mode does not require Earth Engine or Copernicus credentials.
 1. Extract this ZIP. Upload its **contents**, not the containing folder, to the existing GitHub repository root. Replace the previous app, README and requirements files; include every new Python module and the .streamlit configuration. Do not upload private credentials.
 2. Keep the existing Streamlit deployment, main branch and entry point `app.py`. Use Python 3.11 or 3.12. Streamlit Community Cloud detects the changed requirements.
 3. Keep the existing working secrets in the Streamlit Cloud advanced settings. No reason to regenerate a working Earth Engine key for this upgrade. If configuring a new deployment, use the names below; do not commit the real secrets file.
-4. Reboot the app if necessary. Confirm the new header says FPLUC v1.1.1. A first cold start may take time while the dependencies install.
+4. Reboot the app if necessary. Confirm the new header says FPLUC v1.1.2. A first cold start may take time while the dependencies install.
 5. Smoke-test a larger Dallas-area polygon around the Trinity River corridor and adjacent upland areas. Select Annual NLCD, 1985 and 2022, 250 m, and the cropped WCS option. Preview the selected floodplain, check the mapped percentage and its spatial pattern, then run the analysis. Check the four result tabs and downloaded ZIP. Also try a smaller upland-only area in preview mode. A zero result is permitted but does not demonstrate zero flood risk. Use an independent authoritative map (e.g. [FEMA Flood Map Service Center](https://msc.fema.gov/)) for comparison in the US. FEMA's regulatory and GFPLAIN's geomorphological methods differ, so expect differences.
-6. Note: this package changes the official floodplain asset used by online mode; authenticated extraction with this asset was not tested locally. Do not rely on new results for research until a live mixed-coverage test and external reference comparison are complete.
+6. This patch does not change the official floodplain asset or authentication. The prior live v1.1.1 Fort Worth extraction succeeded with authenticated equal-area WKT. After deploying v1.1.2, repeat the small mixed-coverage case and compare the map with the GeoTIFF before research use.
 
 For local online mode, copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` and replace placeholders privately:
 
@@ -115,7 +124,7 @@ The analysis is capped at 2,000,000 target cells, maximum dimension 9,900; the W
 python -m unittest discover -s tests -v
 ```
 
-Ten included offline tests cover alignment including internal masks and nodata, reclassification, all 49 class transitions and both change rules, grid resolutions, a mock Earth Engine projection fallback, a local end-to-end background job and GIS ZIP, Streamlit UI smoke testing, a simulated official zero-valued masked floodplain image, a wider synthetic mixed/empty floodplain, and generated map controls/PNG transparency. Live MRLC WCS downloads were tested for 1985, 2022 and 2025 during v1.1 development; its retrieval pathway remains unchanged. The live official IAHS image was not contacted with an authenticated Earth Engine project for v1.1.1. The nationwide archive, original USGS lookup and CDS were not verified live. Verify these with owner credentials and actual source data after deployment. Testing does not establish the scientific accuracy of source products.
+Eleven included offline tests cover alignment including internal masks and nodata, reclassification, all 49 class transitions and both change rules, grid resolutions, a mock Earth Engine projection fallback, a local end-to-end background job and GIS ZIP, Streamlit UI smoke testing, a simulated official zero-valued masked floodplain image, a wider synthetic mixed/empty floodplain, generated map controls/PNG transparency, and exact category/alpha pixel equivalence to independent nearest-cell sampling. Live MRLC WCS downloads were tested for 1985, 2022 and 2025 during v1.1 development; its retrieval pathway remains unchanged. The deployed v1.1.1 app successfully extracted the official IAHS image with authenticated equal-area WKT and completed the Fort Worth NLCD comparison. v1.1.2 has not yet been deployed. The nationwide archive, original USGS lookup and CDS were not verified live. Verify these with owner credentials and actual source data after deployment. Testing does not establish the scientific accuracy of source products.
 
 ## References and official resources
 
