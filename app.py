@@ -115,6 +115,25 @@ def available_brand_assets(directory=BRAND_DIR):
     return assets
 
 
+def render_linked_brand_logo(path, label, width, department_url):
+    """Render the full original logo with responsive dimensions and safe padding."""
+    mime = "image/webp" if path.suffix.lower() == ".webp" else "image/png"
+    encoded_logo = base64.b64encode(path.read_bytes()).decode("ascii")
+    accessible_label = escape(f"{label} website (opens in a new tab)", quote=True)
+    # Size the link INCLUDING its padding. The image scales proportionally
+    # within the content box, so narrow columns never clip the department name.
+    st.markdown(
+        f'<a href="{escape(department_url, quote=True)}" target="_blank" rel="noopener noreferrer" '
+        f'aria-label="{accessible_label}" title="{accessible_label}" '
+        f'style="display:block;box-sizing:border-box;width:100%;max-width:{width + 24}px;'
+        f'min-width:0;padding:8px 12px;background:white;border-radius:6px;overflow:visible;">'
+        f'<img src="data:{mime};base64,{encoded_logo}" alt="{escape(label, quote=True)}" '
+        f'width="{width}" style="display:block;width:100%;max-width:{width}px;height:auto;'
+        f'max-height:none;object-fit:contain;margin:0;"></a>',
+        unsafe_allow_html=True,
+    )
+
+
 def page_header():
     # Shared HydroForecast v2 theme. Keep Streamlit's native toolbar spacing.
     st.markdown(f"""
@@ -144,18 +163,7 @@ def page_header():
         )
         if CSE_LOGO in assets:
             path,label,width = assets[CSE_LOGO]
-            # Streamlit's native image has no link parameter. Embed only the
-            # known local, validated artwork in an ordinary accessible anchor.
-            encoded_logo = base64.b64encode(path.read_bytes()).decode("ascii")
-            st.markdown(
-                f'<a href="{escape(CSE_DEPARTMENT, quote=True)}" target="_blank" rel="noopener noreferrer" '
-                f'aria-label="{escape(label, quote=True)} website (opens in a new tab)" '
-                f'style="display:inline-block;background:white;max-width:100%;padding:6px 8px;border-radius:6px;">'
-                f'<img src="data:image/webp;base64,{encoded_logo}" alt="{escape(label, quote=True)}" '
-                f'width="{width}" style="max-width:100%;height:auto;display:block;"></a>',
-                unsafe_allow_html=True,
-            )
-            st.caption("CSE@UTA · Click the logo to visit the department website.")
+            render_linked_brand_logo(path, label, width, CSE_DEPARTMENT)
     with research_col:
         st.markdown(
             "**Original research tool**  \n"
@@ -167,16 +175,7 @@ def page_header():
         # research affiliation. Retain the lab's name and link in the text.
         if "uta_civil_engineering.png" in assets:
             path,label,width = assets["uta_civil_engineering.png"]
-            encoded_logo = base64.b64encode(path.read_bytes()).decode("ascii")
-            st.markdown(
-                f'<a href="{escape(CIVIL_DEPARTMENT, quote=True)}" target="_blank" rel="noopener noreferrer" '
-                f'aria-label="{escape(label, quote=True)} website (opens in a new tab)" '
-                f'style="display:inline-block;background:white;max-width:100%;padding:6px 8px;border-radius:6px;">'
-                f'<img src="data:image/png;base64,{encoded_logo}" alt="{escape(label, quote=True)}" '
-                f'width="{width}" style="max-width:100%;height:auto;display:block;"></a>',
-                unsafe_allow_html=True,
-            )
-            st.caption("Civil Engineering · Click the logo to visit the department website.")
+            render_linked_brand_logo(path, label, width, CIVIL_DEPARTMENT)
     st.caption("Academic background and original research affiliations are credited; this Streamlit adaptation is not presented as an official UTA product.")
 
 

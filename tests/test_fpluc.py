@@ -378,6 +378,13 @@ class TestFPLUC(unittest.TestCase):
         self.assertEqual(ce_parser.tags["a"]["target"], "_blank")
         self.assertEqual(ce_parser.tags["img"]["alt"], "UTA Department of Civil Engineering")
         self.assertEqual(base64.b64decode(ce_parser.tags["img"]["src"].split(",", 1)[1]), (BRAND_DIR / "uta_civil_engineering.png").read_bytes())
+        for linked_logo in (parser, ce_parser):
+            self.assertIn("box-sizing:border-box", linked_logo.tags["a"]["style"])
+            self.assertIn("width:100%", linked_logo.tags["a"]["style"])
+            self.assertIn("overflow:visible", linked_logo.tags["a"]["style"])
+            self.assertIn("height:auto", linked_logo.tags["img"]["style"])
+            self.assertIn("object-fit:contain", linked_logo.tags["img"]["style"])
+        self.assertFalse(any("Click the logo to visit the department website" in el.value for el in a.caption))
         self.assertEqual(len(a.get("image")), 0)
         next(r for r in a.radio if r.label=="Data source mode").set_value("Local GeoTIFFs")
         a.run(timeout=30)
